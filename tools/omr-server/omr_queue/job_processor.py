@@ -17,6 +17,7 @@ from omr_queue.vocal_pipeline import run_vocal_score_pipeline
 from pipeline.omr_runner import run_best_strategy
 from pipeline.postprocessor import apply_tempo_mark
 from pipeline.preview import make_preview_jpeg, preview_storage_path
+from pipeline.score_attributes import unify_score_attributes
 
 logger = logging.getLogger(__name__)
 
@@ -153,28 +154,30 @@ def _run_simple_pipeline(
     all_pages = [path for chunk in chunks for path in chunk]
     total_pages = len(all_pages)
     max_workers = min(total_pages, os.cpu_count() or 4)
-    page_measure_lists = []
+    # Indexed by page: pages finish in any order but must merge in page order.
+    page_results: list[list] = [[] for _ in all_pages]
     completed_count = 0
     with ThreadPoolExecutor(max_workers=max(1, max_workers)) as ex:
-        futures = {ex.submit(_process_simple_page, p, tmp_dir): p for p in all_pages}
+        futures = {ex.submit(_process_simple_page, p, tmp_dir): i for i, p in enumerate(all_pages)}
         for future in as_completed(futures):
             completed_count += 1
             if report_progress and total_pages > 0:
                 report_progress(round(completed_count / total_pages * 90))
             try:
-                measures = future.result()
-                if measures:
-                    page_measure_lists.append(measures)
+                page_results[futures[future]] = future.result() or []
             except Exception as exc:
                 logger.warning("Page processing failed: %s — skipping", exc)
 
     if report_progress:
         report_progress(95)
 
-    if not page_measure_lists:
+    measures = [m for page in page_results for m in page]
+    if not measures:
         raise OmrQueueError("OMR produced no output — all pages failed or were unreadable")
 
-    result_xml = merge_pages(page_measure_lists, title=title)
+    # Pages are read separately: keep one meter and drop per-page restatements.
+    measures = unify_score_attributes({"vocal": measures})["vocal"]
+    result_xml = merge_pages([measures], title=title)
 
     result_xml = apply_tempo_mark(result_xml, tempo_data)
 

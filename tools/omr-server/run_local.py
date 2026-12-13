@@ -19,6 +19,7 @@ from omr_io.pdf_to_png import pdf_to_png
 from core.staff_cropper import crop_all_vocal_staves, replace_x_noteheads
 from core.tempo_mark import extract_tempo_mark
 from pipeline.omr_runner import run_homr
+from pipeline.score_attributes import unify_score_attributes
 from pipeline.postprocessor import postprocess as postprocess_musicxml, mark_x_noteheads_in_xml, apply_tempo_mark
 from omr_io.xml_writer import combine_chars_to_xml_string
 from pipeline.alignment import align_and_flatten
@@ -158,6 +159,7 @@ def run(pdf_path: str, output_xml: str | None = None):
             print("[ERROR] All characters empty after alignment")
             return
 
+        char_flat = unify_score_attributes(char_flat)
         char_flat = normalize_divisions(char_flat)
         char_flat = enforce_bar_grid(char_flat)
         print(f"      Characters in output: {list(char_flat.keys())}")

@@ -11,6 +11,7 @@ from pipeline.alignment import align_and_flatten
 from pipeline.divisions_normalizer import normalize_divisions
 from pipeline.measure_grid import enforce_bar_grid
 from pipeline.postprocessor import apply_tempo_mark
+from pipeline.score_attributes import unify_score_attributes
 from pipeline.staff_processor import process_single_staff
 
 logger = logging.getLogger(__name__)
@@ -225,6 +226,9 @@ def run_vocal_score_pipeline(
     char_flat = {c: m for c, m in char_flat.items() if m}
     if not char_flat:
         raise OmrQueueError("OMR produced no measures — all characters empty after alignment")
+
+    # One meter timeline for every part; no clef/key/time restated per system.
+    char_flat = unify_score_attributes(char_flat)
 
     # Collapse per-system divisions to one canonical value so consumers that
     # read divisions once per file interpret every measure consistently.

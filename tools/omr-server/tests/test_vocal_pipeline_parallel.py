@@ -69,3 +69,41 @@ class TestPageParallelism:
 
         # pages get LOCAL offsets now (renumbering is post-hoc) — all zero
         assert calls == [0, 0, 0]
+
+
+def _timed_measure(step, octave, quarters_each, time=None):
+    """A measure of quarter notes; `time` adds an <attributes><time> like a homr crop."""
+    m = ET.Element("measure")
+    if time:
+        attrs = ET.SubElement(m, "attributes")
+        ET.SubElement(attrs, "divisions").text = "1"
+        t = ET.SubElement(attrs, "time")
+        ET.SubElement(t, "beats").text = time[0]
+        ET.SubElement(t, "beat-type").text = time[1]
+    for _ in range(quarters_each):
+        n = ET.SubElement(m, "note")
+        p = ET.SubElement(n, "pitch")
+        ET.SubElement(p, "step").text = step
+        ET.SubElement(p, "octave").text = octave
+        ET.SubElement(n, "duration").text = "1"
+        ET.SubElement(n, "type").text = "quarter"
+    return m
+
+
+class TestSharedMeter:
+    def test_a_crop_that_guessed_4_4_does_not_split_the_parts(self):
+        """Both parts sing 3/4; one crop came back as 4/4. Every bar must stay 3 beats."""
+        def fake_page(png_path, tmp_dir, sys_offset):
+            return {
+                "Had.": {0: [_timed_measure("C", "3", 3, time=("3", "4")), _timed_measure("C", "3", 3)]},
+                "Eur.": {0: [_timed_measure("E", "4", 3, time=("4", "4")), _timed_measure("E", "4", 3)]},
+            }, [0]
+
+        with patch("omr_queue.vocal_pipeline._process_vocal_page", side_effect=fake_page):
+            xml = run_vocal_score_pipeline([["p1.png"]], "/tmp", "T")
+
+        root = ET.fromstring(xml.split("?>", 1)[-1].split(">", 1)[-1])
+        times = {(t.findtext("beats"), t.findtext("beat-type")) for t in root.iter("time")}
+        assert times == {("3", "4")}
+        for part in root.findall("part"):
+            assert part.find("measure/attributes/time") is not None, part.get("id")
