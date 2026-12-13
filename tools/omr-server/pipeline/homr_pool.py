@@ -24,6 +24,58 @@ TASK_TIMEOUT_S = 300
 _executor: Optional[ProcessPoolExecutor] = None
 
 
+def _cpu_model_paths() -> list[str]:
+    """Model files homr needs for CPU inference (what download_weights fetches)."""
+    from homr import number_recognition, staff_relations
+    from homr.segmentation.config import segnet_path_onnx
+    from homr.transformer.configs import default_config
+
+    return [
+        segnet_path_onnx,
+        default_config.filepaths.encoder_path,
+        default_config.filepaths.decoder_path,
+        staff_relations.model_path,
+        staff_relations.horizontal_model_path,
+        number_recognition.model_path,
+    ]
+
+
+def models_present() -> bool:
+    """True when every CPU model file is already on disk (no download needed)."""
+    return all(os.path.exists(path) for path in _cpu_model_paths())
+
+
+def ensure_models() -> None:
+    """Fetch homr's CPU models once, in this process.
+
+    Workers must not download: N spawned workers would race on the same files.
+    """
+    from homr.main import download_weights
+
+    download_weights(segnet_use_gpu=False, transformer_use_gpu=False, coreml_encoder=False)
+
+
+def processing_config():
+    """homr settings for one cropped staff: CPU only, no title OCR, no debug files.
+
+    CPU keeps results identical across machines; title detection only reads the
+    page heading, which a single cropped staff never has.
+    """
+    from homr.main import ProcessingConfig
+
+    return ProcessingConfig(
+        enable_debug=False,
+        enable_cache=False,
+        write_staff_positions=False,
+        read_staff_positions=False,
+        selected_staff=-1,
+        transformer_use_gpu=False,
+        segnet_use_gpu=False,
+        coreml_encoder=False,
+        title_detection=False,
+    )
+
+
 def _worker_init() -> None:
     """Import homr once per worker; silence its per-call stderr chatter."""
     import sys
@@ -35,19 +87,12 @@ def _worker_init() -> None:
 def _worker_process(image_path: str) -> tuple[bool, str]:
     """Run homr in-process on one image. Returns (ok, xml_or_error)."""
     try:
-        from homr.main import ProcessingConfig, process_image
+        from homr.main import process_image
         from homr.music_xml_generator import XmlGeneratorArguments
 
-        config = ProcessingConfig(
-            enable_debug=False,
-            enable_cache=False,
-            write_staff_positions=False,
-            read_staff_positions=False,
-            selected_staff=-1,
-            use_gpu_inference=False,
+        xml_file = process_image(
+            image_path, processing_config(), XmlGeneratorArguments(None, None, None)
         )
-        process_image(image_path, config, XmlGeneratorArguments(None, None, None))
-        xml_file = os.path.splitext(image_path)[0] + ".musicxml"
         with open(xml_file, "r", encoding="utf-8") as fh:
             return True, fh.read()
     except Exception as exc:  # noqa: BLE001 — must cross the process boundary as data
@@ -58,6 +103,11 @@ def start_pool(workers: Optional[int] = None) -> None:
     """Start the worker pool (idempotent)."""
     global _executor
     if _executor is not None:
+        return
+    try:
+        ensure_models()
+    except Exception as exc:  # noqa: BLE001 — no pool; run_homr falls back to the CLI
+        log.error("homr models unavailable, worker pool not started: %s", exc)
         return
     n = workers or DEFAULT_WORKERS
     _executor = ProcessPoolExecutor(

@@ -107,7 +107,8 @@ def run_homr(image_path: str, work_dir: str) -> Optional[str]:
 
     try:
         result = subprocess.run(
-            [_homr_executable(), image_path],
+            # Same settings as the pool: CPU only, no title OCR.
+            [_homr_executable(), "--no-title", "--gpu", "no", image_path],
             capture_output=True, text=True, timeout=300, cwd=work_dir,
         )
     except FileNotFoundError:
