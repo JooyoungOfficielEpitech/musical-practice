@@ -9,8 +9,6 @@ numpy==2.4.4
 opencv-python-headless==4.13.0.92
 rapidocr==3.7.0
 pillow==12.2.0
-# Tie reconstruction (pipeline/tie_reconstructor.py) is skipped without it.
-music21==9.9.1
 # Lyric OCR (pipeline/vision_ocr.py) uses the macOS Vision framework.
 pyobjc-framework-Vision==12.2.1; sys_platform == "darwin"
 pyobjc-framework-Quartz==12.2.1; sys_platform == "darwin"

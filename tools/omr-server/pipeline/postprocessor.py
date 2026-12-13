@@ -492,8 +492,6 @@ def postprocess(raw_xml: str) -> str:
     score's <sound tempo> if present, or defaults to 100 BPM if missing.
     Tempo values outside [40, 200] are treated as missing by the app.
     """
-    from pipeline.tie_reconstructor import reconstruct_ties  # local to avoid circular import
-
     try:
         root = ET.fromstring(raw_xml)
     except ET.ParseError as e:
@@ -502,5 +500,6 @@ def postprocess(raw_xml: str) -> str:
     strip_repeats(root)
     # NOTE: Removed fabricated tempo injection. The app handles missing tempo via default.
     fill_empty_measures(root)
-    xml_str = ET.tostring(root, encoding="unicode", xml_declaration=True)
-    return reconstruct_ties(xml_str)
+    # No tie guessing: homr reads printed ties itself, and a same-pitch note
+    # across a barline is usually re-sung, not held.
+    return ET.tostring(root, encoding="unicode", xml_declaration=True)
