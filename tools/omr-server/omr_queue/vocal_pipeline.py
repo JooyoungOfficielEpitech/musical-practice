@@ -8,6 +8,7 @@ from core.staff_cropper import crop_all_vocal_staves
 from omr_io.xml_writer import combine_chars_to_xml_string
 from omr_queue.errors import OmrQueueError
 from pipeline.alignment import align_and_flatten
+from pipeline.clef_repair import repair_misread_clefs
 from pipeline.divisions_normalizer import normalize_divisions
 from pipeline.measure_grid import enforce_bar_grid
 from pipeline.part_names import merge_character_systems
@@ -231,6 +232,9 @@ def run_vocal_score_pipeline(
     char_flat = {c: m for c, m in char_flat.items() if m}
     if not char_flat:
         raise OmrQueueError("OMR produced no measures — all characters empty after alignment")
+
+    # A C clef on a singer's staff is homr misreading a bass/treble clef.
+    char_flat = repair_misread_clefs(char_flat)
 
     # One meter timeline for every part; no clef/key/time restated per system.
     char_flat = unify_score_attributes(char_flat)

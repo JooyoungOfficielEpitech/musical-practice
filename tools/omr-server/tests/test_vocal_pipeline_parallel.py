@@ -123,3 +123,34 @@ class TestOnePartPerCharacter:
         root = ET.fromstring(xml.split("?>", 1)[-1].split(">", 1)[-1])
         assert [sp.findtext("part-name") for sp in root.iter("score-part")] == ["Hades"]  # tie -> longer
         assert [s.text for s in root.iter("step")] == ["C"] * 3 + ["D"] * 3
+
+
+def _with_clef(measure, sign, line, octave_change=None):
+    attrs = measure.find("attributes")
+    if attrs is None:
+        attrs = ET.Element("attributes")
+        measure.insert(0, attrs)
+    clef = ET.SubElement(attrs, "clef")
+    ET.SubElement(clef, "sign").text = sign
+    ET.SubElement(clef, "line").text = line
+    if octave_change:
+        ET.SubElement(clef, "clef-octave-change").text = octave_change
+    return measure
+
+
+class TestMisreadClef:
+    def test_alto_clef_system_in_a_bass_part_is_reread(self):
+        """Two Hades systems; homr read the second one's bass-8vb clef as alto."""
+        def fake_page(png_path, tmp_dir, sys_offset):
+            return {"Had.": {
+                0: [_with_clef(_timed_measure("D", "2", 3, time=("3", "4")), "F", "4", "-1")],
+                1: [_with_clef(_timed_measure("C", "4", 3, time=("3", "4")), "C", "3")],
+            }}, [0, 1]
+
+        with patch("omr_queue.vocal_pipeline._process_vocal_page", side_effect=fake_page):
+            xml = run_vocal_score_pipeline([["p1.png"]], "/tmp", "T")
+
+        root = ET.fromstring(xml.split("?>", 1)[-1].split(">", 1)[-1])
+        # alto middle line C4 -> bass middle line D3, sounding D2 under the 8vb clef
+        assert {(p.findtext("step"), p.findtext("octave")) for p in root.iter("pitch")} == {("D", "2")}
+        assert {c.findtext("sign") for c in root.iter("clef")} == {"F"}

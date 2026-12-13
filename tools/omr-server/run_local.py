@@ -24,6 +24,7 @@ from pipeline.postprocessor import postprocess as postprocess_musicxml, mark_x_n
 from omr_io.xml_writer import combine_chars_to_xml_string
 from pipeline.alignment import align_and_flatten
 from pipeline.part_names import merge_character_systems
+from pipeline.clef_repair import repair_misread_clefs
 from pipeline.divisions_normalizer import normalize_divisions
 from pipeline.measure_grid import enforce_bar_grid
 
@@ -162,7 +163,7 @@ def run(pdf_path: str, output_xml: str | None = None):
             print("[ERROR] All characters empty after alignment")
             return
 
-        char_flat = unify_score_attributes(char_flat)
+        char_flat = unify_score_attributes(repair_misread_clefs(char_flat))
         char_flat = normalize_divisions(char_flat)
         char_flat = enforce_bar_grid(char_flat)
         print(f"      Characters in output: {list(char_flat.keys())}")
