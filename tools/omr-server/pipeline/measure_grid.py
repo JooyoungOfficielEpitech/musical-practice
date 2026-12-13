@@ -150,6 +150,76 @@ def _rebuild_durations(measure: ET.Element, work_div: int) -> None:
         d.text = str(max(1, round(val)))
 
 
+# <note> children that come before <time-modification> (MusicXML order).
+_BEFORE_TIME_MODIFICATION = ("chord", "pitch", "rest", "unpitched", "duration", "tie",
+                             "instrument", "voice", "type", "dot", "accidental")
+
+
+def _set_time_modification(note: ET.Element, actual: int, normal: int) -> None:
+    tm = ET.Element("time-modification")
+    ET.SubElement(tm, "actual-notes").text = str(actual)
+    ET.SubElement(tm, "normal-notes").text = str(normal)
+    pos = 0
+    for i, child in enumerate(note):
+        if child.tag in _BEFORE_TIME_MODIFICATION:
+            pos = i + 1
+    note.insert(pos, tm)
+
+
+def _mark_tuplet(note: ET.Element, kind: str) -> None:
+    notations = note.find("notations")
+    if notations is None:
+        notations = ET.SubElement(note, "notations")
+    ET.SubElement(notations, "tuplet", {"type": kind, "bracket": "yes", "show-number": "actual"})
+
+
+def _restore_whole_bar_tuplet(measure: ET.Element, bar_beats: Fraction, work_div: int) -> bool:
+    """Turn k equal notes that overfill the bar by one into "k in the time of k-1".
+
+    homr has no 4:3 tuplet, so a bracketed "4" over four quarters in 3/4 is read
+    as four plain quarters. Only fires when every note in the bar has the same
+    notated value, exactly k-1 of them fill the bar, and the tuplet value is
+    exact on the work grid (otherwise visual and audio durations would differ).
+    """
+    notes = [n for n in measure.findall("note") if n.find("chord") is None and n.find("grace") is None]
+    if len(notes) < 3 or any(n.find("time-modification") is not None for n in notes):
+        return False
+    values = {(n.findtext("type"), len(n.findall("dot"))) for n in notes}
+    unit = _notation_beats(notes[0])
+    if len(values) != 1 or unit is None or unit * (len(notes) - 1) != bar_beats:
+        return False
+    if (bar_beats / len(notes) * work_div).denominator != 1:
+        return False
+    for note in notes:
+        _set_time_modification(note, len(notes), len(notes) - 1)
+    _mark_tuplet(notes[0], "start")
+    _mark_tuplet(notes[-1], "stop")
+    return True
+
+
+def _whole_bar_rest(measure: ET.Element) -> ET.Element | None:
+    """The measure's only note when it is a whole-measure rest, else None.
+
+    A lone whole rest (or <rest measure="yes"/>, or an untyped lone rest) means
+    "rest for the entire bar" in any meter, e.g. alignment padding in 3/4.
+    """
+    notes = [n for n in measure.findall("note") if n.find("chord") is None and n.find("grace") is None]
+    if len(notes) != 1 or notes[0].find("rest") is None:
+        return None
+    rest = notes[0]
+    if rest.find("rest").get("measure") == "yes" or rest.findtext("type") in (None, "whole"):
+        return rest
+    return None
+
+
+def _fill_bar_with_rest(rest: ET.Element, target: int) -> None:
+    rest.find("rest").set("measure", "yes")
+    d = rest.find("duration")
+    if d is None:
+        d = ET.SubElement(rest, "duration")
+    d.text = str(target)
+
+
 def _trim_to(measure: ET.Element, target: int) -> None:
     """Trim the measure tail so the main voice sums to exactly `target`.
 
@@ -249,10 +319,21 @@ def enforce_bar_grid(
 
         for idx, measure in enumerate(measures):
             new_m = copy.deepcopy(measure)
+            target = round(beats_per_measure[idx] * work_div)
+            bar_rest = _whole_bar_rest(new_m)
+            if bar_rest is not None:
+                _fill_bar_with_rest(bar_rest, target)
+                out_measures.append(new_m)
+                continue
+
             _scale_all_durations(new_m, scale_up)
             _rebuild_durations(new_m, work_div)
+            if _span(new_m) > target and _restore_whole_bar_tuplet(
+                new_m, Fraction(beats_per_measure[idx]).limit_denominator(64), work_div
+            ):
+                _rebuild_durations(new_m, work_div)
+                log.info("enforce_bar_grid[%s] measure %d: restored whole-bar tuplet", name, idx + 1)
 
-            target = round(beats_per_measure[idx] * work_div)
             span = _span(new_m)
             bar_beats_target = beats_per_measure[idx]
 
