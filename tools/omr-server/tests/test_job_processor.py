@@ -35,6 +35,13 @@ def _make_mock_client(pdf_bytes: bytes = b"%PDF-1.4 fake") -> MagicMock:
     return client
 
 
+def _uploaded_musicxml(client: MagicMock) -> str:
+    """The result upload (a preview JPEG may be uploaded beside it)."""
+    calls = client.storage.from_.return_value.upload.call_args_list
+    body = next(c[0][1] for c in calls if c[0][0].endswith(".musicxml"))
+    return body.decode() if isinstance(body, bytes) else body
+
+
 class TestProcessJob:
     def test_downloads_pdf_from_correct_bucket_and_path(self, tmp_path):
         client = _make_mock_client()
@@ -94,6 +101,38 @@ class TestProcessJob:
             result_path = process_job(job, client)
 
         assert result_path == "user-uuid-1/job-123.musicxml"
+
+    def test_uploaded_score_carries_tempo_read_from_page_one(self, tmp_path):
+        client = _make_mock_client()
+        mark = {"beat_unit": "half", "tempo_bpm": 94, "sound_tempo": 188}
+
+        with (
+            patch("omr_queue.job_processor.pdf_to_png", return_value=[[str(tmp_path / "p1.png")]]),
+            patch("omr_queue.job_processor.cv2.imread", return_value=np.zeros((10, 10, 3), np.uint8)),
+            patch("omr_queue.job_processor.extract_tempo_mark", return_value=mark),
+            patch("omr_queue.job_processor._process_simple_page", return_value=_make_measure_list()),
+        ):
+            from omr_queue.job_processor import process_job
+            process_job(SAMPLE_JOB, client)
+
+        xml = _uploaded_musicxml(client)
+        assert '<sound tempo="188"' in xml
+        assert "<per-minute>94</per-minute>" in xml
+
+    def test_uploaded_score_has_no_tempo_when_page_one_has_no_mark(self, tmp_path):
+        client = _make_mock_client()
+
+        with (
+            patch("omr_queue.job_processor.pdf_to_png", return_value=[[str(tmp_path / "p1.png")]]),
+            patch("omr_queue.job_processor.cv2.imread", return_value=np.zeros((10, 10, 3), np.uint8)),
+            patch("omr_queue.job_processor.extract_tempo_mark", return_value=None),
+            patch("omr_queue.job_processor._process_simple_page", return_value=_make_measure_list()),
+        ):
+            from omr_queue.job_processor import process_job
+            process_job(SAMPLE_JOB, client)
+
+        xml = _uploaded_musicxml(client)
+        assert "<sound" not in xml
 
     def test_raises_omr_queue_error_on_storage_download_failure(self):
         client = MagicMock()

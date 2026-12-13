@@ -251,80 +251,53 @@ def ensure_first_measure_attributes(measure: ET.Element) -> None:
     ET.SubElement(clef, "line").text = "2"
 
 
-def inject_tempo(
-    root: ET.Element,
-    tempo_bpm: int | None = None,
-    sound_tempo: int = 188,
-    beat_unit: str = "half",
-    tempo: int | None = None,  # Backward compatibility
-) -> None:
-    """Add <sound tempo="..."/> and metronome marking to measure 1 if not already present.
+def inject_tempo(root: ET.Element, mark: dict) -> None:
+    """Write a printed tempo mark into measure 1 of every part.
 
-    Args:
-        root: The MusicXML score root element
-        tempo_bpm: The tempo in the given beat unit (e.g., 94 for half note = 94)
-        sound_tempo: Equivalent quarter-note BPM for MusicXML <sound tempo>
-        beat_unit: The beat unit ("quarter", "half", "eighth", "dotted_quarter", "dotted_half")
-        tempo: Backward compatibility parameter (use tempo_bpm instead)
+    mark is what core.tempo_mark.extract_tempo_mark returns. There is no
+    default on purpose: a score without a readable mark stays without a tempo
+    so the app uses its default and the user's saved multiplier. Parts that
+    already carry a <sound tempo> are left alone. The direction goes before
+    the first note so the tempo applies from beat 1.
     """
-    # Backward compatibility: 'tempo' parameter maps to 'tempo_bpm'
-    if tempo is not None and tempo_bpm is None:
-        tempo_bpm = tempo
-    if tempo_bpm is None:
-        tempo_bpm = 94
+    from core.tempo_mark import tempo_direction_fields  # cv2-heavy; keep import lazy
 
-    # Inject tempo into the first measure of every part
-    # (or into the first measure of the score if it's a single-part arrangement)
-    parts = root.findall(".//part")
-
-    if not parts:
-        # Single-part arrangement: use the first measure directly
-        parts = [root]
-
-    # Map beat_unit strings to MusicXML format
-    unit_map = {
-        "quarter": "quarter",
-        "half": "half",
-        "eighth": "eighth",
-        "dotted_quarter": "quarter",
-        "dotted_half": "half",
-    }
-    musicxml_unit = unit_map.get(beat_unit, "half")
-
-    for part in parts:
-        # Check if tempo already present in this part
-        already_has_tempo = False
-        for sound in part.iter("sound"):
-            if sound.get("tempo"):
-                already_has_tempo = True
-                break
-
-        if already_has_tempo:
+    unit, dotted = tempo_direction_fields(mark)
+    for part in root.iter("part"):
+        if any(s.get("tempo") for s in part.iter("sound")):
             continue
-
-        first_measure = part.find(".//measure")
+        first_measure = part.find("measure")
         if first_measure is None:
             continue
-
-        # Create direction with metronome
-        direction = ET.SubElement(first_measure, "direction")
-        direction.set("placement", "above")
-        dt = ET.SubElement(direction, "direction-type")
-        metro = ET.SubElement(dt, "metronome")
-
-        beat_unit_elem = ET.SubElement(metro, "beat-unit")
-        beat_unit_elem.text = musicxml_unit
-
-        # Add dot if needed
-        if beat_unit in ["dotted_quarter", "dotted_half"]:
+        direction = ET.Element("direction", placement="above")
+        metro = ET.SubElement(ET.SubElement(direction, "direction-type"), "metronome")
+        ET.SubElement(metro, "beat-unit").text = unit
+        if dotted:
             ET.SubElement(metro, "beat-unit-dot")
+        ET.SubElement(metro, "per-minute").text = str(mark["tempo_bpm"])
+        ET.SubElement(direction, "sound", tempo=str(mark["sound_tempo"]))
+        leading_attrs = 0
+        for child in first_measure:
+            if child.tag != "attributes":
+                break
+            leading_attrs += 1
+        first_measure.insert(leading_attrs, direction)
 
-        per_minute_elem = ET.SubElement(metro, "per-minute")
-        per_minute_elem.text = str(tempo_bpm)
 
-        # Add sound tempo
-        sound = ET.SubElement(direction, "sound")
-        sound.set("tempo", str(sound_tempo))
+def apply_tempo_mark(xml: str, mark: Optional[dict]) -> str:
+    """inject_tempo on a serialized score, keeping its XML declaration/DOCTYPE."""
+    if not mark:
+        return xml
+    root_start = xml.find("<score-partwise")
+    if root_start < 0:
+        root_start = xml.find("<score-timewise")
+    try:
+        root = ET.fromstring(xml[max(root_start, 0):])
+    except ET.ParseError as exc:
+        log.warning("apply_tempo_mark: cannot parse score, tempo not written: %s", exc)
+        return xml
+    inject_tempo(root, mark)
+    return xml[:max(root_start, 0)] + ET.tostring(root, encoding="unicode")
 
 
 def fix_octave_errors(root: ET.Element) -> None:

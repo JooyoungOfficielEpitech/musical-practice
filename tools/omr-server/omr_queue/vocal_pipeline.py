@@ -1,6 +1,5 @@
 """Multi-character vocal score pipeline: OCR label detection + system alignment."""
 import logging
-import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import cv2
@@ -11,7 +10,7 @@ from omr_queue.errors import OmrQueueError
 from pipeline.alignment import align_and_flatten
 from pipeline.divisions_normalizer import normalize_divisions
 from pipeline.measure_grid import enforce_bar_grid
-from pipeline.postprocessor import inject_tempo
+from pipeline.postprocessor import apply_tempo_mark
 from pipeline.staff_processor import process_single_staff
 
 logger = logging.getLogger(__name__)
@@ -239,19 +238,6 @@ def run_vocal_score_pipeline(
 
     result_xml = combine_chars_to_xml_string(char_flat, title=title)
 
-    # Inject tempo if extracted
-    if tempo_data:
-        try:
-            root = ET.fromstring(result_xml)
-            inject_tempo(
-                root,
-                tempo_bpm=tempo_data["tempo_bpm"],
-                sound_tempo=tempo_data["sound_tempo"],
-                beat_unit=tempo_data["beat_unit"],
-            )
-            result_xml = ET.tostring(root, encoding="unicode")
-            logger.info("Injected tempo into output XML")
-        except Exception as exc:
-            logger.warning("Could not inject tempo into XML: %s", exc)
+    result_xml = apply_tempo_mark(result_xml, tempo_data)
 
     return result_xml

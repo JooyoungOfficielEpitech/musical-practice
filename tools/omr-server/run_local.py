@@ -19,7 +19,7 @@ from omr_io.pdf_to_png import pdf_to_png
 from core.staff_cropper import crop_all_vocal_staves, replace_x_noteheads
 from core.tempo_mark import extract_tempo_mark
 from pipeline.omr_runner import run_homr
-from pipeline.postprocessor import postprocess as postprocess_musicxml, mark_x_noteheads_in_xml, inject_tempo
+from pipeline.postprocessor import postprocess as postprocess_musicxml, mark_x_noteheads_in_xml, apply_tempo_mark
 from omr_io.xml_writer import combine_chars_to_xml_string
 from pipeline.alignment import align_and_flatten
 from pipeline.divisions_normalizer import normalize_divisions
@@ -163,21 +163,7 @@ def run(pdf_path: str, output_xml: str | None = None):
         print(f"      Characters in output: {list(char_flat.keys())}")
         combined_xml = combine_chars_to_xml_string(char_flat, title=title)
 
-        # Inject tempo if extracted from page 1
-        if tempo_data:
-            try:
-                root = ET.fromstring(combined_xml)
-                for part in root.findall(".//part"):
-                    inject_tempo(
-                        root,
-                        tempo_bpm=tempo_data["tempo_bpm"],
-                        sound_tempo=tempo_data["sound_tempo"],
-                        beat_unit=tempo_data["beat_unit"],
-                    )
-                combined_xml = ET.tostring(root, encoding="unicode")
-                print(f"      Injected tempo into output XML")
-            except Exception as e:
-                log.warning(f"Could not inject tempo into XML: {e}")
+        combined_xml = apply_tempo_mark(combined_xml, tempo_data)
 
     out_path = output_xml or "output.xml"
     with open(out_path, "w") as f:

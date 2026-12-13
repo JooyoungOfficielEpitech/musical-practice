@@ -15,7 +15,7 @@ from omr_io.xml_writer import merge_pages
 from omr_queue.errors import OmrQueueError
 from omr_queue.vocal_pipeline import run_vocal_score_pipeline
 from pipeline.omr_runner import run_best_strategy
-from pipeline.postprocessor import inject_tempo
+from pipeline.postprocessor import apply_tempo_mark
 from pipeline.preview import make_preview_jpeg, preview_storage_path
 
 logger = logging.getLogger(__name__)
@@ -107,7 +107,6 @@ def _download_pdf(client: Client, storage_path: str) -> bytes:
 
 def _process_simple_page(png_path: str, tmp_dir: str) -> list:
     """Process one page for the simple pipeline. Returns list of ET.Element measures."""
-    import xml.etree.ElementTree as ET
     img = cv2.imread(png_path)
     if img is None:
         logger.warning("Could not read PNG: %s — skipping", png_path)
@@ -177,20 +176,7 @@ def _run_simple_pipeline(
 
     result_xml = merge_pages(page_measure_lists, title=title)
 
-    # Inject tempo if extracted
-    if tempo_data:
-        try:
-            root = ET.fromstring(result_xml)
-            inject_tempo(
-                root,
-                tempo_bpm=tempo_data["tempo_bpm"],
-                sound_tempo=tempo_data["sound_tempo"],
-                beat_unit=tempo_data["beat_unit"],
-            )
-            result_xml = ET.tostring(root, encoding="unicode")
-            logger.info("Injected tempo into output XML")
-        except Exception as exc:
-            logger.warning("Could not inject tempo into XML: %s", exc)
+    result_xml = apply_tempo_mark(result_xml, tempo_data)
 
     return result_xml
 
