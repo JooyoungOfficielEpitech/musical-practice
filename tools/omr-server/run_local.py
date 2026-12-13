@@ -23,6 +23,7 @@ from pipeline.score_attributes import unify_score_attributes
 from pipeline.postprocessor import postprocess as postprocess_musicxml, mark_x_noteheads_in_xml, apply_tempo_mark
 from omr_io.xml_writer import combine_chars_to_xml_string
 from pipeline.alignment import align_and_flatten
+from pipeline.part_names import merge_character_systems
 from pipeline.divisions_normalizer import normalize_divisions
 from pipeline.measure_grid import enforce_bar_grid
 
@@ -153,6 +154,8 @@ def run(pdf_path: str, output_xml: str | None = None):
             print("[ERROR] No characters detected across all pages")
             return
 
+        all_char_sys = merge_character_systems(all_char_sys)
+        all_known_chars = set(all_char_sys)
         char_flat = align_and_flatten(all_char_sys, all_known_chars, all_sys_indices)
         char_flat = {c: m for c, m in char_flat.items() if m}
         if not char_flat:

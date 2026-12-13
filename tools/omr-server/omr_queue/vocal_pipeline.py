@@ -10,6 +10,7 @@ from omr_queue.errors import OmrQueueError
 from pipeline.alignment import align_and_flatten
 from pipeline.divisions_normalizer import normalize_divisions
 from pipeline.measure_grid import enforce_bar_grid
+from pipeline.part_names import merge_character_systems
 from pipeline.postprocessor import apply_tempo_mark
 from pipeline.score_attributes import unify_score_attributes
 from pipeline.staff_processor import process_single_staff
@@ -218,6 +219,10 @@ def run_vocal_score_pipeline(
 
     if not all_known_chars:
         raise OmrQueueError("No characters detected across all pages")
+
+    # "Hades" on the first system and "Had." afterwards are one part.
+    all_char_sys = merge_character_systems(all_char_sys)
+    all_known_chars = {sub for char in all_char_sys for sub in (char, *_expand_compound(char))}
 
     # System-by-system temporal alignment
     char_flat = align_and_flatten(all_char_sys, all_known_chars, all_sys_indices)

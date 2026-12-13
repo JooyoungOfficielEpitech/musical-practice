@@ -107,3 +107,19 @@ class TestSharedMeter:
         assert times == {("3", "4")}
         for part in root.findall("part"):
             assert part.find("measure/attributes/time") is not None, part.get("id")
+
+
+class TestOnePartPerCharacter:
+    def test_full_name_then_abbreviation_is_one_part(self):
+        """Page 1 labels the staff "Hades", page 2 "Had.": one Hades part, both pages in it."""
+        def fake_page(png_path, tmp_dir, sys_offset):
+            label = "Hades" if png_path == "p1.png" else "Had."
+            step = "C" if png_path == "p1.png" else "D"
+            return {label: {0: [_timed_measure(step, "3", 3, time=("3", "4"))]}}, [0]
+
+        with patch("omr_queue.vocal_pipeline._process_vocal_page", side_effect=fake_page):
+            xml = run_vocal_score_pipeline([["p1.png", "p2.png"]], "/tmp", "T")
+
+        root = ET.fromstring(xml.split("?>", 1)[-1].split(">", 1)[-1])
+        assert [sp.findtext("part-name") for sp in root.iter("score-part")] == ["Hades"]  # tie -> longer
+        assert [s.text for s in root.iter("step")] == ["C"] * 3 + ["D"] * 3
