@@ -251,20 +251,64 @@ def ensure_first_measure_attributes(measure: ET.Element) -> None:
     ET.SubElement(clef, "line").text = "2"
 
 
-def inject_tempo(root: ET.Element, tempo: int = 94, sound_tempo: int = 188) -> None:
-    """Add <sound tempo="..."/> and metronome marking to measure 1 if not already present."""
+def inject_tempo(
+    root: ET.Element,
+    tempo_bpm: int | None = None,
+    sound_tempo: int = 188,
+    beat_unit: str = "half",
+    tempo: int | None = None,  # Backward compatibility
+) -> None:
+    """Add <sound tempo="..."/> and metronome marking to measure 1 if not already present.
+
+    Args:
+        root: The MusicXML score root element
+        tempo_bpm: The tempo in the given beat unit (e.g., 94 for half note = 94)
+        sound_tempo: Equivalent quarter-note BPM for MusicXML <sound tempo>
+        beat_unit: The beat unit ("quarter", "half", "eighth", "dotted_quarter", "dotted_half")
+        tempo: Backward compatibility parameter (use tempo_bpm instead)
+    """
+    # Backward compatibility: 'tempo' parameter maps to 'tempo_bpm'
+    if tempo is not None and tempo_bpm is None:
+        tempo_bpm = tempo
+    if tempo_bpm is None:
+        tempo_bpm = 94
+
+    # Check if tempo already present
     for sound in root.iter("sound"):
         if sound.get("tempo"):
             return
+
     first_measure = root.find(".//measure")
     if first_measure is None:
         return
+
+    # Map beat_unit strings to MusicXML format
+    unit_map = {
+        "quarter": "quarter",
+        "half": "half",
+        "eighth": "eighth",
+        "dotted_quarter": "quarter",
+        "dotted_half": "half",
+    }
+    musicxml_unit = unit_map.get(beat_unit, "half")
+
+    # Create direction with metronome
     direction = ET.SubElement(first_measure, "direction")
     direction.set("placement", "above")
     dt = ET.SubElement(direction, "direction-type")
     metro = ET.SubElement(dt, "metronome")
-    ET.SubElement(metro, "beat-unit").text = "half"
-    ET.SubElement(metro, "per-minute").text = str(tempo)
+
+    beat_unit_elem = ET.SubElement(metro, "beat-unit")
+    beat_unit_elem.text = musicxml_unit
+
+    # Add dot if needed
+    if beat_unit in ["dotted_quarter", "dotted_half"]:
+        ET.SubElement(metro, "beat-unit-dot")
+
+    per_minute_elem = ET.SubElement(metro, "per-minute")
+    per_minute_elem.text = str(tempo_bpm)
+
+    # Add sound tempo
     sound = ET.SubElement(direction, "sound")
     sound.set("tempo", str(sound_tempo))
 

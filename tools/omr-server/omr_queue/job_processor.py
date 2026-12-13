@@ -4,15 +4,18 @@ import os
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+import xml.etree.ElementTree as ET
 import cv2
 from supabase import Client
 
 from core.staff_cropper import crop_vocal_staff, replace_x_noteheads
+from core.tempo_mark import extract_tempo_mark
 from omr_io.pdf_to_png import pdf_to_png
 from omr_io.xml_writer import merge_pages
 from omr_queue.errors import OmrQueueError
 from omr_queue.vocal_pipeline import run_vocal_score_pipeline
 from pipeline.omr_runner import run_best_strategy
+from pipeline.postprocessor import inject_tempo
 from pipeline.preview import make_preview_jpeg, preview_storage_path
 
 logger = logging.getLogger(__name__)
@@ -67,10 +70,21 @@ def process_job(job: dict, client: Client) -> str:
         chunks = pdf_to_png(local_pdf, page_ranges, tmp_dir)
         report_progress = _make_progress_reporter(client, job_id)
 
+        # Extract tempo from first page if available
+        tempo_data = None
+        if chunks and chunks[0]:
+            first_png = chunks[0][0]
+            img = cv2.imread(first_png)
+            if img is not None:
+                tempo_data = extract_tempo_mark(img)
+                if tempo_data:
+                    logger.info("Extracted tempo from page 1: %s = %d BPM",
+                               tempo_data["beat_unit"], tempo_data["tempo_bpm"])
+
         if score_type in _MULTI_CHAR_TYPES:
-            result_xml = run_vocal_score_pipeline(chunks, tmp_dir, title, report_progress)
+            result_xml = run_vocal_score_pipeline(chunks, tmp_dir, title, report_progress, tempo_data)
         else:
-            result_xml = _run_simple_pipeline(chunks, tmp_dir, title, report_progress)
+            result_xml = _run_simple_pipeline(chunks, tmp_dir, title, report_progress, tempo_data)
 
         # Prefix with the owning user's ID so client RLS (omr_results_select,
         # path-scoped to auth.uid()) can download the result.
@@ -123,11 +137,19 @@ def _run_simple_pipeline(
     tmp_dir: str,
     title: str,
     report_progress=None,
+    tempo_data: dict | None = None,
 ) -> str:
     """Single-staff pipeline for piano_vocal / lead_sheet score types.
 
     Crops the top (vocal) staff from each system, runs multi-strategy OMR,
-    and merges all pages into a single-part MusicXML.
+    and merges all pages into a single-part MusicXML. Optionally injects tempo.
+
+    Args:
+        chunks: List of PNG path lists (one list per page group)
+        tmp_dir: Temporary directory for intermediate files
+        title: Score title
+        report_progress: Optional callback for progress reporting
+        tempo_data: Optional dict with 'beat_unit', 'tempo_bpm', 'sound_tempo' keys
     """
     all_pages = [path for chunk in chunks for path in chunk]
     total_pages = len(all_pages)
@@ -153,7 +175,24 @@ def _run_simple_pipeline(
     if not page_measure_lists:
         raise OmrQueueError("OMR produced no output — all pages failed or were unreadable")
 
-    return merge_pages(page_measure_lists, title=title)
+    result_xml = merge_pages(page_measure_lists, title=title)
+
+    # Inject tempo if extracted
+    if tempo_data:
+        try:
+            root = ET.fromstring(result_xml)
+            inject_tempo(
+                root,
+                tempo_bpm=tempo_data["tempo_bpm"],
+                sound_tempo=tempo_data["sound_tempo"],
+                beat_unit=tempo_data["beat_unit"],
+            )
+            result_xml = ET.tostring(root, encoding="unicode")
+            logger.info("Injected tempo into output XML")
+        except Exception as exc:
+            logger.warning("Could not inject tempo into XML: %s", exc)
+
+    return result_xml
 
 
 def _upload_preview(client: Client, result_path: str, png_path: str | None) -> None:
