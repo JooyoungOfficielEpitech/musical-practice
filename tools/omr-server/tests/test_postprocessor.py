@@ -2,7 +2,10 @@
 
 import xml.etree.ElementTree as ET
 
+import pytest
+
 from pipeline.postprocessor import (
+    apply_tempo_mark,
     fill_empty_measures,
     inject_tempo,
     make_rest_measure,
@@ -113,25 +116,105 @@ class TestStripRepeats:
         assert len(measures) == 2
 
 
+TWO_PART_XML = """\
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
+<score-partwise version="3.1">
+  <part-list>
+    <score-part id="P1"><part-name>Eur.</part-name></score-part>
+    <score-part id="P2"><part-name>Had.</part-name></score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>2</divisions></attributes>
+      <note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><type>half</type></note>
+    </measure>
+  </part>
+  <part id="P2">
+    <measure number="1">
+      <note><pitch><step>G</step><octave>3</octave></pitch><duration>4</duration><type>half</type></note>
+    </measure>
+  </part>
+</score-partwise>"""
+
+QUARTER_133 = {"beat_unit": "quarter", "tempo_bpm": 133, "sound_tempo": 133}
+HALF_94 = {"beat_unit": "half", "tempo_bpm": 94, "sound_tempo": 188}
+DOTTED_QUARTER_94 = {"beat_unit": "dotted_quarter", "tempo_bpm": 94, "sound_tempo": 141}
+
+
+def _first_measure_children(root, part_id):
+    part = [p for p in root.findall("part") if p.get("id") == part_id][0]
+    return [c.tag for c in part.find("measure")]
+
+
 class TestInjectTempo:
-    def test_adds_sound_element(self):
+    def test_requires_an_explicit_mark(self):
+        """No default tempo: a missing mark must never turn into a made-up one."""
         root = ET.fromstring(SIMPLE_XML)
-        inject_tempo(root)
-        sound = root.find(".//sound[@tempo]")
-        assert sound is not None
+        with pytest.raises(TypeError):
+            inject_tempo(root)
+
+    def test_every_part_gets_sound_and_metronome(self):
+        root = ET.fromstring(TWO_PART_XML.split("\n", 2)[2])
+        inject_tempo(root, HALF_94)
+        for part in root.findall("part"):
+            direction = part.find("measure/direction")
+            assert direction.find("sound").get("tempo") == "188"
+            metro = direction.find("direction-type/metronome")
+            assert metro.findtext("beat-unit") == "half"
+            assert metro.findtext("per-minute") == "94"
+            assert metro.find("beat-unit-dot") is None
+
+    def test_direction_precedes_the_first_note(self):
+        root = ET.fromstring(TWO_PART_XML.split("\n", 2)[2])
+        inject_tempo(root, QUARTER_133)
+        assert _first_measure_children(root, "P1") == ["attributes", "direction", "note"]
+        assert _first_measure_children(root, "P2") == ["direction", "note"]
+
+    def test_dotted_unit_writes_beat_unit_dot(self):
+        root = ET.fromstring(SIMPLE_XML)
+        inject_tempo(root, DOTTED_QUARTER_94)
+        metro = root.find(".//metronome")
+        assert metro.findtext("beat-unit") == "quarter"
+        assert metro.find("beat-unit-dot") is not None
+        assert root.find(".//sound").get("tempo") == "141"
 
     def test_does_not_double_inject(self):
         root = ET.fromstring(SIMPLE_XML)
-        inject_tempo(root)
-        inject_tempo(root)  # Second call should be no-op
-        sounds = [s for s in root.iter("sound") if s.get("tempo")]
-        assert len(sounds) == 1
+        inject_tempo(root, QUARTER_133)
+        inject_tempo(root, QUARTER_133)
+        assert len([s for s in root.iter("sound") if s.get("tempo")]) == 1
 
-    def test_injects_with_custom_tempo(self):
-        root = ET.fromstring(SIMPLE_XML)
-        inject_tempo(root, tempo=120, sound_tempo=120)
-        sound = root.find(".//sound[@tempo]")
-        assert sound.get("tempo") == "120"
+    def test_does_not_inject_when_tempo_already_exists(self):
+        xml_with_tempo = """\
+<score-partwise version="3.1">
+  <part-list><score-part id="P1"><part-name>Test</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>2</divisions></attributes>
+      <direction><sound tempo="133"/></direction>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><type>half</type></note>
+    </measure>
+  </part>
+</score-partwise>"""
+        root = ET.fromstring(xml_with_tempo)
+        inject_tempo(root, HALF_94)
+        assert [s.get("tempo") for s in root.iter("sound")] == ["133"]
+
+
+class TestApplyTempoMark:
+    def test_no_mark_returns_input_unchanged(self):
+        assert apply_tempo_mark(TWO_PART_XML, None) == TWO_PART_XML
+
+    def test_keeps_xml_declaration_and_doctype(self):
+        out = apply_tempo_mark(TWO_PART_XML, QUARTER_133)
+        assert out.startswith('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE score-partwise')
+        root = ET.fromstring(out.split("\n", 2)[2])
+        assert [s.get("tempo") for s in root.iter("sound")] == ["133", "133"]
+
+    def test_unparseable_xml_is_returned_as_is(self):
+        broken = "<score-partwise><part>"
+        assert apply_tempo_mark(broken, QUARTER_133) == broken
 
 
 class TestFillEmptyMeasures:
@@ -164,11 +247,51 @@ class TestPostprocess:
         result = postprocess(bad_xml)
         assert result == bad_xml
 
-    def test_strips_repeats_and_injects_tempo(self):
+    def test_strips_repeats(self):
+        """postprocess should strip repeats (but no longer injects fabricated tempo)."""
         result = postprocess(XML_WITH_REPEAT)
         root = ET.fromstring(result)
         assert len(root.findall(".//repeat")) == 0
-        assert root.find(".//sound[@tempo]") is not None
+
+    def test_postprocess_preserves_existing_tempo(self):
+        """postprocess should not fabricate tempo=94 if score already has a tempo."""
+        xml_with_tempo = """\
+<?xml version='1.0' encoding='utf-8'?>
+<score-partwise version="3.1">
+  <part-list><score-part id="P1"><part-name>Test</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>2</divisions></attributes>
+      <direction><sound tempo="133"/></direction>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><type>half</type></note>
+    </measure>
+  </part>
+</score-partwise>"""
+        result = postprocess(xml_with_tempo)
+        root = ET.fromstring(result)
+        sound = root.find(".//sound[@tempo]")
+        assert sound is not None
+        assert sound.get("tempo") == "133", f"Expected tempo=133 but got {sound.get('tempo')}"
+
+    def test_postprocess_no_fabricated_tempo_for_missing(self):
+        """postprocess should NOT inject fabricated tempo when none exists."""
+        # Key fix: when tempo is missing, don't fabricate one (let app use default 100)
+        xml_no_tempo = """\
+<?xml version='1.0' encoding='utf-8'?>
+<score-partwise version="3.1">
+  <part-list><score-part id="P1"><part-name>Test</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>2</divisions></attributes>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><type>half</type></note>
+    </measure>
+  </part>
+</score-partwise>"""
+        result = postprocess(xml_no_tempo)
+        root = ET.fromstring(result)
+        # Should NOT have a tempo
+        sound = root.find(".//sound[@tempo]")
+        assert sound is None, "postprocess should not fabricate a tempo when missing"
 
     def test_postprocess_calls_reconstruct_ties(self):
         """postprocess() output should have tie markings when same pitch crosses barline."""

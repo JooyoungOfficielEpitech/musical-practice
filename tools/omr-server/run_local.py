@@ -17,8 +17,9 @@ import cv2
 
 from omr_io.pdf_to_png import pdf_to_png
 from core.staff_cropper import crop_all_vocal_staves, replace_x_noteheads
+from core.tempo_mark import extract_tempo_mark
 from pipeline.omr_runner import run_homr
-from pipeline.postprocessor import postprocess as postprocess_musicxml, mark_x_noteheads_in_xml
+from pipeline.postprocessor import postprocess as postprocess_musicxml, mark_x_noteheads_in_xml, apply_tempo_mark
 from omr_io.xml_writer import combine_chars_to_xml_string
 from pipeline.alignment import align_and_flatten
 from pipeline.divisions_normalizer import normalize_divisions
@@ -50,6 +51,7 @@ def run(pdf_path: str, output_xml: str | None = None):
         all_known_chars: set[str] = set()
         all_sys_indices: list[int] = []
         sys_offset = 0
+        tempo_data = None  # Will be extracted from page 1 if present
 
         for page_idx, img_path in enumerate(all_pages):
             page_tag = f"page{page_idx + 1:02d}"
@@ -62,6 +64,13 @@ def run(pdf_path: str, output_xml: str | None = None):
             raw_out = os.path.join(debug_dir, f"{page_tag}_raw.png")
             cv2.imwrite(raw_out, img)
             print(f"      Saved raw → {page_tag}_raw.png")
+
+            # Extract tempo mark from page 1
+            if page_idx == 0 and tempo_data is None:
+                tempo_data = extract_tempo_mark(img)
+                if tempo_data:
+                    print(f"      Found tempo mark: {tempo_data['beat_unit']} = {tempo_data['tempo_bpm']}")
+                    print(f"      Sound tempo (quarter): {tempo_data['sound_tempo']}")
 
             # ── Step 2: crop all vocal staves ─────────────────────────────
             staves_dict, sys_info = crop_all_vocal_staves(img)
@@ -153,6 +162,8 @@ def run(pdf_path: str, output_xml: str | None = None):
         char_flat = enforce_bar_grid(char_flat)
         print(f"      Characters in output: {list(char_flat.keys())}")
         combined_xml = combine_chars_to_xml_string(char_flat, title=title)
+
+        combined_xml = apply_tempo_mark(combined_xml, tempo_data)
 
     out_path = output_xml or "output.xml"
     with open(out_path, "w") as f:

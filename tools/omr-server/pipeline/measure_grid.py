@@ -225,7 +225,12 @@ def enforce_bar_grid(
         A new {part_name: [measures]} dict where every measure sums to exactly the
         bar length, every part keeps its measure count, and each part declares a
         single fine-grained <divisions> on its first measure.
+
+    Diagnostics:
+        Logs a warning when a measure is padded or trimmed beyond 10% of the bar length,
+        which may indicate misalignment between OMR output and the printed score.
     """
+    TOLERANCE_PCT = 0.10  # 10% of bar beats is considered small adjustment
     result: dict[str, list[ET.Element]] = {}
 
     for name, measures in char_measures.items():
@@ -240,6 +245,8 @@ def enforce_bar_grid(
 
         out_measures: list[ET.Element] = []
         adjusted = 0
+        large_adjustments = []  # Track measures with >TOLERANCE_PCT adjustment
+
         for idx, measure in enumerate(measures):
             new_m = copy.deepcopy(measure)
             _scale_all_durations(new_m, scale_up)
@@ -247,18 +254,31 @@ def enforce_bar_grid(
 
             target = round(beats_per_measure[idx] * work_div)
             span = _span(new_m)
+            bar_beats_target = beats_per_measure[idx]
 
             if span == target:
                 pass
             elif span == 0:
                 _append_rest(new_m, target)
                 adjusted += 1
+                # Empty measure → padded entirely; always log
+                large_adjustments.append((idx + 1, "padded", 0, bar_beats_target))
             elif span < target:
-                _append_rest(new_m, target - span)
+                added = target - span
+                _append_rest(new_m, added)
                 adjusted += 1
+                # Check if padding exceeds tolerance
+                added_beats = added / work_div
+                if bar_beats_target > 0 and added_beats / bar_beats_target > TOLERANCE_PCT:
+                    large_adjustments.append((idx + 1, "padded", span / work_div, bar_beats_target))
             else:  # span > target
+                removed = span - target
                 _trim_to(new_m, target)
                 adjusted += 1
+                # Check if trimming exceeds tolerance
+                removed_beats = removed / work_div
+                if bar_beats_target > 0 and removed_beats / bar_beats_target > TOLERANCE_PCT:
+                    large_adjustments.append((idx + 1, "trimmed", span / work_div, bar_beats_target))
 
             out_measures.append(new_m)
 
@@ -270,6 +290,17 @@ def enforce_bar_grid(
         if adjusted:
             log.info("enforce_bar_grid[%s]: regridded %d/%d measures (divisions=%d)",
                      name, adjusted, len(out_measures), work_div)
+
+        # Log diagnostics for large adjustments (possible misalignment)
+        if large_adjustments:
+            for m_num, adj_type, actual_beats, target_beats in large_adjustments:
+                log.warning(
+                    "enforce_bar_grid[%s] measure %d: %s beyond tolerance "
+                    "(actual=%.2f beats, target=%.2f beats, diff=%.2f%%)",
+                    name, m_num, adj_type, actual_beats, target_beats,
+                    abs(actual_beats - target_beats) / target_beats * 100 if target_beats else 0
+                )
+
         result[name] = out_measures
 
     return result

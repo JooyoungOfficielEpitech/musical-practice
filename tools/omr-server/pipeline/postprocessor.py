@@ -251,22 +251,53 @@ def ensure_first_measure_attributes(measure: ET.Element) -> None:
     ET.SubElement(clef, "line").text = "2"
 
 
-def inject_tempo(root: ET.Element, tempo: int = 94, sound_tempo: int = 188) -> None:
-    """Add <sound tempo="..."/> and metronome marking to measure 1 if not already present."""
-    for sound in root.iter("sound"):
-        if sound.get("tempo"):
-            return
-    first_measure = root.find(".//measure")
-    if first_measure is None:
-        return
-    direction = ET.SubElement(first_measure, "direction")
-    direction.set("placement", "above")
-    dt = ET.SubElement(direction, "direction-type")
-    metro = ET.SubElement(dt, "metronome")
-    ET.SubElement(metro, "beat-unit").text = "half"
-    ET.SubElement(metro, "per-minute").text = str(tempo)
-    sound = ET.SubElement(direction, "sound")
-    sound.set("tempo", str(sound_tempo))
+def inject_tempo(root: ET.Element, mark: dict) -> None:
+    """Write a printed tempo mark into measure 1 of every part.
+
+    mark is what core.tempo_mark.extract_tempo_mark returns. There is no
+    default on purpose: a score without a readable mark stays without a tempo
+    so the app uses its default and the user's saved multiplier. Parts that
+    already carry a <sound tempo> are left alone. The direction goes before
+    the first note so the tempo applies from beat 1.
+    """
+    from core.tempo_mark import tempo_direction_fields  # cv2-heavy; keep import lazy
+
+    unit, dotted = tempo_direction_fields(mark)
+    for part in root.iter("part"):
+        if any(s.get("tempo") for s in part.iter("sound")):
+            continue
+        first_measure = part.find("measure")
+        if first_measure is None:
+            continue
+        direction = ET.Element("direction", placement="above")
+        metro = ET.SubElement(ET.SubElement(direction, "direction-type"), "metronome")
+        ET.SubElement(metro, "beat-unit").text = unit
+        if dotted:
+            ET.SubElement(metro, "beat-unit-dot")
+        ET.SubElement(metro, "per-minute").text = str(mark["tempo_bpm"])
+        ET.SubElement(direction, "sound", tempo=str(mark["sound_tempo"]))
+        leading_attrs = 0
+        for child in first_measure:
+            if child.tag != "attributes":
+                break
+            leading_attrs += 1
+        first_measure.insert(leading_attrs, direction)
+
+
+def apply_tempo_mark(xml: str, mark: Optional[dict]) -> str:
+    """inject_tempo on a serialized score, keeping its XML declaration/DOCTYPE."""
+    if not mark:
+        return xml
+    root_start = xml.find("<score-partwise")
+    if root_start < 0:
+        root_start = xml.find("<score-timewise")
+    try:
+        root = ET.fromstring(xml[max(root_start, 0):])
+    except ET.ParseError as exc:
+        log.warning("apply_tempo_mark: cannot parse score, tempo not written: %s", exc)
+        return xml
+    inject_tempo(root, mark)
+    return xml[:max(root_start, 0)] + ET.tostring(root, encoding="unicode")
 
 
 def fix_octave_errors(root: ET.Element) -> None:
@@ -455,7 +486,12 @@ def build_output(hermes_measures: list[ET.Element], target_count: int = 14) -> E
 
 
 def postprocess(raw_xml: str) -> str:
-    """Main post-processing pipeline: strip repeats, inject tempo, fill empty measures."""
+    """Main post-processing pipeline: strip repeats, fill empty measures.
+
+    NOTE: No longer injects fabricated tempo. The app uses the tempo from the
+    score's <sound tempo> if present, or defaults to 100 BPM if missing.
+    Tempo values outside [40, 200] are treated as missing by the app.
+    """
     from pipeline.tie_reconstructor import reconstruct_ties  # local to avoid circular import
 
     try:
@@ -464,7 +500,7 @@ def postprocess(raw_xml: str) -> str:
         log.error(f"Failed to parse MusicXML: {e}")
         return raw_xml
     strip_repeats(root)
-    inject_tempo(root, tempo=94, sound_tempo=188)
+    # NOTE: Removed fabricated tempo injection. The app handles missing tempo via default.
     fill_empty_measures(root)
     xml_str = ET.tostring(root, encoding="unicode", xml_declaration=True)
     return reconstruct_ties(xml_str)

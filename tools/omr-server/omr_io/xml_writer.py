@@ -109,6 +109,7 @@ def combine_chars_to_xml_string(
         for j, measure in enumerate(char_measures[char_name]):
             measure.set("number", str(j + 1))
             if j == 0 and measure.find("attributes") is None:
+                # Inject defaults only for the first measure if missing
                 attrs = ET.Element("attributes")
                 measure.insert(0, attrs)
                 ET.SubElement(attrs, "divisions").text = "2"
@@ -120,6 +121,7 @@ def combine_chars_to_xml_string(
                 clef = ET.SubElement(attrs, "clef")
                 ET.SubElement(clef, "sign").text = "G"
                 ET.SubElement(clef, "line").text = "2"
+            # Note: Preserve attributes in non-first measures for clef/key/time changes
             part_el.append(measure)
 
     log.info("combine_chars_to_xml_string: %d parts, %s", len(char_names), char_names)
@@ -163,11 +165,14 @@ def merge_pages(
     part.set("id", "P1")
 
     measure_num = 0
+    first_measure_seen = False
     for page_idx, page_measures in enumerate(all_measures):
         for m in page_measures:
             measure_num += 1
             m.set("number", str(measure_num))
-            if measure_num == 1:
+            if not first_measure_seen:
+                first_measure_seen = True
+                # Ensure first measure has complete attributes (divisions, key, time, clef)
                 if m.find("attributes") is None:
                     attrs = ET.Element("attributes")
                     m.insert(0, attrs)
@@ -180,11 +185,9 @@ def merge_pages(
                     clef = ET.SubElement(attrs, "clef")
                     ET.SubElement(clef, "sign").text = "G"
                     ET.SubElement(clef, "line").text = "2"
-            else:
-                for attrs in m.findall("attributes"):
-                    m.remove(attrs)
-                for d in m.findall("direction"):
-                    m.remove(d)
+            # Note: We preserve attributes in non-first measures to maintain
+            # clef/key/time changes (e.g., 4/4 → 3/4). Do NOT strip them.
+            # Only remove directions that might be redundant (not done here to be safe).
             part.append(m)
 
     return ET.tostring(new_root, encoding="unicode", xml_declaration=True)

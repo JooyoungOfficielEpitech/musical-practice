@@ -84,6 +84,52 @@ class TestMergePages:
             measures.append(m)
         return measures
 
+    def _make_measures_with_time_change(self) -> list[ET.Element]:
+        """Create measures where measure 2 has a time signature change to 3/4."""
+        measures = []
+
+        # Measure 1: 4/4 with C clef
+        m1 = ET.Element("measure")
+        m1.set("number", "1")
+        attrs1 = ET.SubElement(m1, "attributes")
+        ET.SubElement(attrs1, "divisions").text = "2"
+        time1 = ET.SubElement(attrs1, "time")
+        ET.SubElement(time1, "beats").text = "4"
+        ET.SubElement(time1, "beat-type").text = "4"
+        clef1 = ET.SubElement(attrs1, "clef")
+        ET.SubElement(clef1, "sign").text = "G"
+        ET.SubElement(clef1, "line").text = "2"
+        note = ET.SubElement(m1, "note")
+        ET.SubElement(note, "rest")
+        ET.SubElement(note, "duration").text = "8"
+        measures.append(m1)
+
+        # Measure 2: 3/4 (time signature change)
+        m2 = ET.Element("measure")
+        m2.set("number", "2")
+        attrs2 = ET.SubElement(m2, "attributes")
+        time2 = ET.SubElement(attrs2, "time")
+        ET.SubElement(time2, "beats").text = "3"
+        ET.SubElement(time2, "beat-type").text = "4"
+        note2 = ET.SubElement(m2, "note")
+        ET.SubElement(note2, "rest")
+        ET.SubElement(note2, "duration").text = "6"
+        measures.append(m2)
+
+        # Measure 3: back to 4/4
+        m3 = ET.Element("measure")
+        m3.set("number", "3")
+        attrs3 = ET.SubElement(m3, "attributes")
+        time3 = ET.SubElement(attrs3, "time")
+        ET.SubElement(time3, "beats").text = "4"
+        ET.SubElement(time3, "beat-type").text = "4"
+        note3 = ET.SubElement(m3, "note")
+        ET.SubElement(note3, "rest")
+        ET.SubElement(note3, "duration").text = "8"
+        measures.append(m3)
+
+        return measures
+
     def test_returns_valid_xml_string(self):
         result = merge_pages([self._make_measures(3)])
         root = ET.fromstring(result)
@@ -99,5 +145,22 @@ class TestMergePages:
         root = ET.fromstring(result)
         for i, m in enumerate(root.findall(".//measure"), 1):
             assert m.get("number") == str(i)
+
+    def test_preserves_time_signature_changes(self):
+        """merge_pages should preserve time signature changes in non-first measures."""
+        measures = self._make_measures_with_time_change()
+        result = merge_pages([measures])
+        root = ET.fromstring(result)
+
+        all_measures = root.findall(".//measure")
+        assert len(all_measures) == 3
+
+        # Measure 2 should still have its time signature change (3/4)
+        m2 = all_measures[1]
+        time_sig = m2.find(".//time")
+        assert time_sig is not None, "Measure 2 should have time signature"
+        beats = time_sig.findtext("beats")
+        beat_type = time_sig.findtext("beat-type")
+        assert beats == "3" and beat_type == "4", f"Expected 3/4 in measure 2, got {beats}/{beat_type}"
 
 
