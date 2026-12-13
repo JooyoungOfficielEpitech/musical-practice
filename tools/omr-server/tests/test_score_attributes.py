@@ -69,7 +69,31 @@ FOUR_FOUR = ("4", "4")
 BASS_8VB = ("F", "4", "-1")
 
 
+def _two_voices(voice1: str, voice2: str, time=None) -> ET.Element:
+    m = _measure(voice1, time=time)
+    backup = ET.SubElement(m, "backup")
+    ET.SubElement(backup, "duration").text = str(sum(int(n.findtext("duration")) for n in m.findall("note")))
+    for token in voice2.split():
+        m.append(_note(token))
+    return m
+
+
 class TestSharedMeterTimeline:
+    def test_second_voice_does_not_double_the_bar(self):
+        # A divisi staff (two voices) in 3/4 holds 6 quarters of notes in total.
+        # Only the main voice is the bar; summing both would back a 6/4 guess.
+        parts = {
+            "Fates": [
+                _two_voices("C4:1 C4:1 C4:1", "A3:1 A3:1 A3:1", time=("6", "4")),
+                _two_voices("C4:1 C4:2", "A3:1 A3:2"),
+            ],
+            "Had": [
+                _measure("C3:1 C3:1 C3:1", time=THREE_FOUR),
+                _measure("r:3"),
+            ],
+        }
+        assert shared_meter_timeline(parts) == [THREE_FOUR] * 2
+
     def test_guess_from_rest_only_crop_does_not_switch_meter(self):
         # Hades sings in 3/4 throughout; Eurydice's crop at measure 2 was read as
         # 4/4 because homr had to guess from a bar of whole-measure rests.

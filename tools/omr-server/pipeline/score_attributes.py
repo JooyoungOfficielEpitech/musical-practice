@@ -57,8 +57,10 @@ def _content_quarters(measure: ET.Element) -> Fraction | None:
     """
     total = Fraction(0)
     has_sound = False
-    for note in measure.findall("note"):
-        if note.find("chord") is not None or note.find("grace") is not None:
+    for note in measure:
+        if note.tag == "backup":
+            break  # later voices overlay the bar, they don't extend it
+        if note.tag != "note" or note.find("chord") is not None or note.find("grace") is not None:
             continue
         beats = _notation_beats(note)
         if beats is None:

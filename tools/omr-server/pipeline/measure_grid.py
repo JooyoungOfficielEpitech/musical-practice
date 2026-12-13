@@ -169,7 +169,9 @@ def _set_time_modification(note: ET.Element, actual: int, normal: int) -> None:
 def _mark_tuplet(note: ET.Element, kind: str) -> None:
     notations = note.find("notations")
     if notations is None:
-        notations = ET.SubElement(note, "notations")
+        notations = ET.Element("notations")
+        lyric = note.find("lyric")  # <notations> precedes <lyric> in MusicXML
+        note.insert(list(note).index(lyric) if lyric is not None else len(note), notations)
     ET.SubElement(notations, "tuplet", {"type": kind, "bracket": "yes", "show-number": "actual"})
 
 
@@ -190,8 +192,9 @@ def _restore_whole_bar_tuplet(measure: ET.Element, bar_beats: Fraction, work_div
         return False
     if (bar_beats / len(notes) * work_div).denominator != 1:
         return False
-    for note in notes:
-        _set_time_modification(note, len(notes), len(notes) - 1)
+    for note in measure.findall("note"):
+        if note.find("grace") is None:  # chord tones share their base note's value
+            _set_time_modification(note, len(notes), len(notes) - 1)
     _mark_tuplet(notes[0], "start")
     _mark_tuplet(notes[-1], "stop")
     return True
@@ -216,7 +219,8 @@ def _fill_bar_with_rest(rest: ET.Element, target: int) -> None:
     rest.find("rest").set("measure", "yes")
     d = rest.find("duration")
     if d is None:
-        d = ET.SubElement(rest, "duration")
+        d = ET.Element("duration")
+        rest.insert(list(rest).index(rest.find("rest")) + 1, d)  # before <voice>/<type>
     d.text = str(target)
 
 

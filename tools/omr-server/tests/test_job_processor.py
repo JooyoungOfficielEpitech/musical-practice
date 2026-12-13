@@ -239,7 +239,9 @@ class TestSimplePipelineParallelism:
 
 class TestSimplePipelinePageOrder:
     def test_pages_merge_in_page_order_when_page_one_finishes_last(self, tmp_path):
-        import time
+        import threading
+
+        page_two_done = threading.Event()
 
         def measure_with_step(step):
             m = ET.Element("measure")
@@ -252,8 +254,9 @@ class TestSimplePipelinePageOrder:
 
         def slow_first_page(path, tmp_dir):
             if path.endswith("p1.png"):
-                time.sleep(0.2)
+                assert page_two_done.wait(timeout=5), "pages did not run concurrently"
                 return measure_with_step("C")
+            page_two_done.set()
             return measure_with_step("D")
 
         client = _make_mock_client()
@@ -264,6 +267,7 @@ class TestSimplePipelinePageOrder:
                 [str(tmp_path / "p2.png")],
             ]),
             patch("omr_queue.job_processor._process_simple_page", side_effect=slow_first_page),
+            patch("os.cpu_count", return_value=4),
         ):
             from omr_queue.job_processor import process_job
             process_job(job, client)
