@@ -116,14 +116,14 @@ class TestStripRepeats:
 class TestInjectTempo:
     def test_adds_sound_element(self):
         root = ET.fromstring(SIMPLE_XML)
-        inject_tempo(root)
+        inject_tempo(root, tempo=120, sound_tempo=120)
         sound = root.find(".//sound[@tempo]")
         assert sound is not None
 
     def test_does_not_double_inject(self):
         root = ET.fromstring(SIMPLE_XML)
-        inject_tempo(root)
-        inject_tempo(root)  # Second call should be no-op
+        inject_tempo(root, tempo=120, sound_tempo=120)
+        inject_tempo(root, tempo=120, sound_tempo=120)  # Second call should be no-op
         sounds = [s for s in root.iter("sound") if s.get("tempo")]
         assert len(sounds) == 1
 
@@ -132,6 +132,26 @@ class TestInjectTempo:
         inject_tempo(root, tempo=120, sound_tempo=120)
         sound = root.find(".//sound[@tempo]")
         assert sound.get("tempo") == "120"
+
+    def test_does_not_inject_when_tempo_already_exists(self):
+        """inject_tempo should not inject if score already has a tempo."""
+        xml_with_tempo = """\
+<?xml version='1.0' encoding='utf-8'?>
+<score-partwise version="3.1">
+  <part-list><score-part id="P1"><part-name>Test</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>2</divisions></attributes>
+      <direction><sound tempo="133"/></direction>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><type>half</type></note>
+    </measure>
+  </part>
+</score-partwise>"""
+        root = ET.fromstring(xml_with_tempo)
+        inject_tempo(root, tempo=100, sound_tempo=100)
+        # Should still have the original tempo=133
+        sound = root.find(".//sound[@tempo]")
+        assert sound.get("tempo") == "133"
 
 
 class TestFillEmptyMeasures:
@@ -164,11 +184,51 @@ class TestPostprocess:
         result = postprocess(bad_xml)
         assert result == bad_xml
 
-    def test_strips_repeats_and_injects_tempo(self):
+    def test_strips_repeats(self):
+        """postprocess should strip repeats (but no longer injects fabricated tempo)."""
         result = postprocess(XML_WITH_REPEAT)
         root = ET.fromstring(result)
         assert len(root.findall(".//repeat")) == 0
-        assert root.find(".//sound[@tempo]") is not None
+
+    def test_postprocess_preserves_existing_tempo(self):
+        """postprocess should not fabricate tempo=94 if score already has a tempo."""
+        xml_with_tempo = """\
+<?xml version='1.0' encoding='utf-8'?>
+<score-partwise version="3.1">
+  <part-list><score-part id="P1"><part-name>Test</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>2</divisions></attributes>
+      <direction><sound tempo="133"/></direction>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><type>half</type></note>
+    </measure>
+  </part>
+</score-partwise>"""
+        result = postprocess(xml_with_tempo)
+        root = ET.fromstring(result)
+        sound = root.find(".//sound[@tempo]")
+        assert sound is not None
+        assert sound.get("tempo") == "133", f"Expected tempo=133 but got {sound.get('tempo')}"
+
+    def test_postprocess_no_fabricated_tempo_for_missing(self):
+        """postprocess should NOT inject fabricated tempo when none exists."""
+        # Key fix: when tempo is missing, don't fabricate one (let app use default 100)
+        xml_no_tempo = """\
+<?xml version='1.0' encoding='utf-8'?>
+<score-partwise version="3.1">
+  <part-list><score-part id="P1"><part-name>Test</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>2</divisions></attributes>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><type>half</type></note>
+    </measure>
+  </part>
+</score-partwise>"""
+        result = postprocess(xml_no_tempo)
+        root = ET.fromstring(result)
+        # Should NOT have a tempo
+        sound = root.find(".//sound[@tempo]")
+        assert sound is None, "postprocess should not fabricate a tempo when missing"
 
     def test_postprocess_calls_reconstruct_ties(self):
         """postprocess() output should have tie markings when same pitch crosses barline."""

@@ -75,12 +75,15 @@ def merge_character_pages(
     part.set("id", "P1")
 
     measure_num = 0
+    first_measure_seen = False
     for page_measures in all_page_measures:
         for m in page_measures:
             measure_num += 1
             m.set("number", str(measure_num))
 
-            if measure_num == 1:
+            if not first_measure_seen:
+                first_measure_seen = True
+                # Ensure first measure has complete attributes
                 if m.find("attributes") is None:
                     attrs = ET.Element("attributes")
                     m.insert(0, attrs)
@@ -93,11 +96,7 @@ def merge_character_pages(
                     clef = ET.SubElement(attrs, "clef")
                     ET.SubElement(clef, "sign").text = "G"
                     ET.SubElement(clef, "line").text = "2"
-            else:
-                for attrs in m.findall("attributes"):
-                    m.remove(attrs)
-                for d in m.findall("direction"):
-                    m.remove(d)
+            # Note: Preserve attributes in non-first measures for clef/key/time changes
 
             part.append(m)
 

@@ -214,6 +214,32 @@ class TestStructuralIntegrity:
         assert len(rests) >= 1
 
 
+class TestMaskedDriftDiagnostic:
+    """Test that measure_grid logs and reports when padding/trimming exceeds tolerance."""
+
+    def test_logs_excessive_padding(self, caplog):
+        """When a measure is padded by >10% of bar length, should log a warning."""
+        # Create a measure that's only 1 beat in a 4-beat measure (75% padding needed)
+        part = {"P": [_measure(1, [_note(1)], divisions=1, time=(4, 4))]}  # 1 beat
+        with caplog.at_level("WARNING"):
+            enforce_bar_grid(part)
+        # Should log a warning about excessive adjustment (75% > 10% tolerance)
+        warning_records = [r for r in caplog.records if r.levelname == "WARNING" and "padded beyond tolerance" in r.message]
+        assert len(warning_records) > 0, f"Expected warning about padding, got: {caplog.text}"
+
+    def test_logs_excessive_trimming(self, caplog):
+        """When a measure is trimmed significantly, should log a warning."""
+        # Create a measure that's too long (8 beats in a 4-beat measure = 100% over)
+        part = {"P": [_measure(1, [_note(2), _note(2), _note(2), _note(2)],
+                                   divisions=1, time=(4, 4), full_attrs=True)]}  # 8 beats
+        with caplog.at_level("WARNING"):
+            out = enforce_bar_grid(part)
+        # Measure should be trimmed to 4 beats, and warning should be logged
+        assert len(out["P"]) == 1
+        warning_records = [r for r in caplog.records if r.levelname == "WARNING" and "trimmed beyond tolerance" in r.message]
+        assert len(warning_records) > 0, f"Expected warning about trimming, got: {caplog.text}"
+
+
 class TestRegressionDebugFiles:
     """End-to-end proof: applying the real pipeline order to captured OMR output
     drives cross-part beat mismatches to zero."""

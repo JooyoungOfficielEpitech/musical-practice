@@ -455,7 +455,12 @@ def build_output(hermes_measures: list[ET.Element], target_count: int = 14) -> E
 
 
 def postprocess(raw_xml: str) -> str:
-    """Main post-processing pipeline: strip repeats, inject tempo, fill empty measures."""
+    """Main post-processing pipeline: strip repeats, fill empty measures.
+
+    NOTE: No longer injects fabricated tempo. The app uses the tempo from the
+    score's <sound tempo> if present, or defaults to 100 BPM if missing.
+    Tempo values outside [40, 200] are treated as missing by the app.
+    """
     from pipeline.tie_reconstructor import reconstruct_ties  # local to avoid circular import
 
     try:
@@ -464,7 +469,7 @@ def postprocess(raw_xml: str) -> str:
         log.error(f"Failed to parse MusicXML: {e}")
         return raw_xml
     strip_repeats(root)
-    inject_tempo(root, tempo=94, sound_tempo=188)
+    # NOTE: Removed fabricated tempo injection. The app handles missing tempo via default.
     fill_empty_measures(root)
     xml_str = ET.tostring(root, encoding="unicode", xml_declaration=True)
     return reconstruct_ties(xml_str)
