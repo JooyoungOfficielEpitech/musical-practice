@@ -9,6 +9,8 @@ import logging
 import xml.etree.ElementTree as ET
 from typing import Optional
 
+from pipeline.x_marking import notes_to_mark_by_measure
+
 log = logging.getLogger("omr.postprocessor")
 
 STEP_TO_MIDI = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
@@ -36,7 +38,12 @@ def note_to_midi(note_el: ET.Element) -> Optional[int]:
 X_MARKING_ENABLED = True
 
 
-def mark_x_noteheads_in_xml(xml_str: str, x_positions: list[int], staff_width: Optional[int] = None) -> str:
+def mark_x_noteheads_in_xml(
+    xml_str: str,
+    x_positions: list[int],
+    staff_width: Optional[int] = None,
+    measure_spans: Optional[list[tuple[float, float]]] = None,
+) -> str:
     """Convert pitched notes at given x-offsets to unpitched (X-noteheads).
 
     Maps x-positions from image space to note sequence by fractional position.
@@ -49,6 +56,10 @@ def mark_x_noteheads_in_xml(xml_str: str, x_positions: list[int], staff_width: O
                      where X-noteheads were detected.
         staff_width: Width of the staff image (used for coordinate mapping). If None,
                      uses simple order-based marking (first N notes).
+        measure_spans: (left, right) of each bar in the same image, from
+                     core.staff_geometry.measure_spans. When the bar count
+                     matches the MusicXML, x-heads are matched bar by bar
+                     (pipeline.x_marking); otherwise the mapping below is used.
 
     Returns:
         Modified MusicXML string with marked X-noteheads.
@@ -87,8 +98,11 @@ def mark_x_noteheads_in_xml(xml_str: str, x_positions: list[int], staff_width: O
             "this seems unusual unless staff is entirely spoken rhythm"
         )
 
+    by_measure = notes_to_mark_by_measure(part.findall("measure"), x_positions, measure_spans or [])
+    if by_measure is not None:
+        notes_to_mark = by_measure
     # If staff_width provided, map x-coordinates to fractional note positions
-    if staff_width is not None and staff_width > 0:
+    elif staff_width is not None and staff_width > 0:
         x_fractions = [x / staff_width for x in x_positions]
         notes_to_mark = _find_notes_by_fractional_position(all_notes, x_fractions)
     else:

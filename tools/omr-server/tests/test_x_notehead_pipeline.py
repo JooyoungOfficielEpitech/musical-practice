@@ -33,7 +33,7 @@ class TestReplaceXNotehead_Signature:
         img = np.full((300, 500, 3), 255, dtype=np.uint8)
         # Add staff lines
         for i in range(5):
-            y = 100 + i * 30
+            y = 100 + i * 12  # x-heads are about one staff space tall
             cv2.line(img, (20, y), (480, y), (0, 0, 0), 2)
 
         result = replace_x_noteheads(img)
@@ -44,7 +44,7 @@ class TestReplaceXNotehead_Signature:
         """First element is image (ndarray), second is list, third is int (width)."""
         img = np.full((300, 500, 3), 255, dtype=np.uint8)
         for i in range(5):
-            y = 100 + i * 30
+            y = 100 + i * 12  # x-heads are about one staff space tall
             cv2.line(img, (20, y), (480, y), (0, 0, 0), 2)
 
         result_img, result_positions, result_width = replace_x_noteheads(img)
@@ -57,7 +57,7 @@ class TestReplaceXNotehead_Signature:
         """x_positions should be a list of x-coordinates (ints)."""
         img = np.full((300, 500, 3), 255, dtype=np.uint8)
         for i in range(5):
-            y = 100 + i * 30
+            y = 100 + i * 12  # x-heads are about one staff space tall
             cv2.line(img, (20, y), (480, y), (0, 0, 0), 2)
 
         result_img, result_positions, result_width = replace_x_noteheads(img)
@@ -78,7 +78,7 @@ class TestReplaceXNotehead_Accuracy:
         img = np.full((300, 500, 3), 255, dtype=np.uint8)
         # Add only staff lines, no X noteheads
         for i in range(5):
-            y = 100 + i * 30
+            y = 100 + i * 12  # x-heads are about one staff space tall
             cv2.line(img, (20, y), (480, y), (0, 0, 0), 2)
 
         result_img, x_positions, staff_width = replace_x_noteheads(img)
@@ -90,14 +90,14 @@ class TestReplaceXNotehead_Accuracy:
         img = np.full((300, 500, 3), 255, dtype=np.uint8)
         # Add staff lines
         for i in range(5):
-            y = 100 + i * 30
+            y = 100 + i * 12  # x-heads are about one staff space tall
             cv2.line(img, (20, y), (480, y), (0, 0, 0), 2)
 
         # Draw a synthetic X notehead (cross pattern)
-        x_center, y_center = 150, 115  # Between staff lines
+        x_center, y_center = 150, 106  # Between staff lines
         size = 11
-        cv2.line(img, (x_center - 5, y_center - 5), (x_center + 5, y_center + 5), (0, 0, 0), 2)
-        cv2.line(img, (x_center + 5, y_center - 5), (x_center - 5, y_center + 5), (0, 0, 0), 2)
+        cv2.line(img, (x_center - 6, y_center - 6), (x_center + 6, y_center + 6), (0, 0, 0), 1)
+        cv2.line(img, (x_center + 6, y_center - 6), (x_center - 6, y_center + 6), (0, 0, 0), 1)
 
         result_img, x_positions, staff_width = replace_x_noteheads(img)
         # Should detect at least one X
@@ -112,16 +112,16 @@ class TestReplaceXNotehead_Accuracy:
         img = np.full((300, 500, 3), 255, dtype=np.uint8)
         # Add staff lines
         for i in range(5):
-            y = 100 + i * 30
+            y = 100 + i * 12  # x-heads are about one staff space tall
             cv2.line(img, (20, y), (480, y), (0, 0, 0), 2)
 
         # Draw 3 synthetic X noteheads
         x_centers = [100, 200, 300]
-        y_center = 115
+        y_center = 106
         size = 11
         for x_center in x_centers:
-            cv2.line(img, (x_center - 5, y_center - 5), (x_center + 5, y_center + 5), (0, 0, 0), 2)
-            cv2.line(img, (x_center + 5, y_center - 5), (x_center - 5, y_center + 5), (0, 0, 0), 2)
+            cv2.line(img, (x_center - 6, y_center - 6), (x_center + 6, y_center + 6), (0, 0, 0), 1)
+            cv2.line(img, (x_center + 6, y_center - 6), (x_center - 6, y_center + 6), (0, 0, 0), 1)
 
         result_img, x_positions, staff_width = replace_x_noteheads(img)
         # Should detect at least 3 X's (might detect more if template matching is sensitive)
@@ -284,15 +284,15 @@ class TestXNotehead_Integration:
         # Step 1: Create synthetic staff with X noteheads
         img = np.full((300, 500, 3), 255, dtype=np.uint8)
         for i in range(5):
-            y = 100 + i * 30
+            y = 100 + i * 12  # x-heads are about one staff space tall
             cv2.line(img, (20, y), (480, y), (0, 0, 0), 2)
 
         # Draw 2 X noteheads at known positions
         x_positions_drawn = [150, 250]
-        y_center = 115
+        y_center = 106
         for x_center in x_positions_drawn:
-            cv2.line(img, (x_center - 5, y_center - 5), (x_center + 5, y_center + 5), (0, 0, 0), 2)
-            cv2.line(img, (x_center + 5, y_center - 5), (x_center - 5, y_center + 5), (0, 0, 0), 2)
+            cv2.line(img, (x_center - 6, y_center - 6), (x_center + 6, y_center + 6), (0, 0, 0), 1)
+            cv2.line(img, (x_center + 6, y_center - 6), (x_center - 6, y_center + 6), (0, 0, 0), 1)
 
         # Step 2: Call replace_x_noteheads, get positions
         result_img, detected_positions, staff_width_test = replace_x_noteheads(img)

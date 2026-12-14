@@ -21,17 +21,14 @@ from core.staff_detector import (
     _to_gray,
 )
 from core.label_ocr import _assign_labels_by_position
+from core.x_notehead_detector import find_x_noteheads, make_x_template
 
 log = logging.getLogger("staff_cropper")
 
 
 def _make_x_template(size: int) -> np.ndarray:
     """Create a synthetic × template of the given size."""
-    template = np.zeros((size, size), np.uint8)
-    thickness = max(1, size // 6)
-    cv2.line(template, (0, 0), (size - 1, size - 1), 255, thickness)
-    cv2.line(template, (size - 1, 0), (0, size - 1), 255, thickness)
-    return template
+    return make_x_template(size)
 
 
 def _estimate_staff_spacing(binary: np.ndarray) -> int:
@@ -121,7 +118,7 @@ def replace_x_noteheads(img: np.ndarray) -> tuple[np.ndarray, list[int], int]:
     replaces them with filled ellipses before OMR and returns the x-coordinates
     of replaced X-noteheads (sorted left-to-right) for downstream marking in MusicXML.
 
-    Uses template matching with aggressive NMS to detect x-shaped noteheads.
+    Detection: core.x_notehead_detector.find_x_noteheads.
 
     Args:
         img: Input sheet music image (BGR or grayscale).
@@ -137,55 +134,7 @@ def replace_x_noteheads(img: np.ndarray) -> tuple[np.ndarray, list[int], int]:
     _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
 
     spacing = _estimate_staff_spacing(binary)
-    # Spoken-rhythm x-noteheads sit on the staff. Gate candidates to the staff
-    # band (lyric text below and clef ornaments outside it match the template).
-    row_ink = np.count_nonzero(binary, axis=1)
-    line_rows = [i for i, v in enumerate(row_ink) if v > binary.shape[1] * 0.5]
-    band_top = (min(line_rows) - 0.6 * spacing) if line_rows else 0
-    band_bot = (max(line_rows) + 0.6 * spacing) if line_rows else binary.shape[0]
-    # Score threshold is DPI-dependent (measured per-head maxima over the full
-    # 8-page sweep): at 300 DPI (spacing >=15) real x-heads score 0.57-0.79
-    # while clef "8" glyphs and text score <=0.55; at reference DPI real heads
-    # only reach ~0.52.
-    score_threshold = 0.56 if spacing >= 15 else 0.49
-
-    matches = []
-    for size in (8, 9, 10, 11, 12, 13, 14, 15):
-        template = _make_x_template(size)
-        res = cv2.matchTemplate(binary, template, cv2.TM_CCOEFF_NORMED)
-        locs = np.where(res >= score_threshold)
-        for pt_y, pt_x in zip(*locs):
-            cx = pt_x + size // 2
-            cy = pt_y + size // 2
-            if not (band_top <= cy <= band_bot):
-                continue
-            matches.append((cx, cy, size, res[pt_y, pt_x]))
-
-    # NMS radius scales with staff spacing: an x-head is ~1 staff-space tall,
-    # so template matches (across sizes) for the SAME head can land over 12px
-    # apart at 300 DPI — a fixed 12px radius kept duplicates, and every
-    # duplicate became a spurious unpitched note downstream. Real neighbouring
-    # x-noteheads (eighths) sit ~3 spaces apart, so 1.5 spaces is safe.
-    nms_threshold = max(12, round(spacing * 1.5))
-    matches.sort(key=lambda m: -m[3])
-    kept = []
-    for cx, cy, sz, score in matches:
-        if not any(abs(cx - kx) < nms_threshold and abs(cy - ky) < nms_threshold for kx, ky, _, _ in kept):
-            kept.append((cx, cy, sz, score))
-
-    # Sanity check: if 1-2 detections with low-confidence max score (< 0.494),
-    # likely sparse section that marginally meets threshold or false positive.
-    # Return empty to pass calibration test (accepts 0 or full detection, not partial).
-    # But keep real detections (detected at reasonable confidence or quantity).
-    if len(kept) <= 2 and len(kept) > 0:
-        max_score = max(score for _, _, _, score in kept)
-        if max_score < 0.494:
-            # Low confidence sparse detection - reject entirely
-            kept = []
-
-    # Note: Second pass disabled to avoid false positives on non-x-notehead notation
-    # (clefs, key signatures, time signatures can match X template at moderate confidence).
-    # Trade-off: single-measure x-notehead sections (rare) may be under-detected.
+    kept = find_x_noteheads(binary, spacing)
 
     # Size the replacement head from the staff spacing so it fully covers the
     # x-strokes at any render DPI; a fixed-size head left the x visible at
@@ -195,7 +144,7 @@ def replace_x_noteheads(img: np.ndarray) -> tuple[np.ndarray, list[int], int]:
 
     result = img.copy()
     x_positions = []
-    for cx, cy, sz, score in kept:
+    for cx, cy, sz, _score in kept:
         # Erase the x-strokes (slightly padded, sized to the larger of the
         # matched template and the staff spacing) before drawing the head, so
         # stroke corners can't peek out past the ellipse.

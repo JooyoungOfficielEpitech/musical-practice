@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 from core.crop_cleaner import strip_outside_staff
+from core.staff_geometry import measure_spans
 from core.voice_separator import separate_voices_image
 from pipeline.chord_voicer import take_voice
 from pipeline.postprocessor import postprocess as postprocess_musicxml, mark_x_noteheads_in_xml, X_MARKING_ENABLED
@@ -139,7 +140,9 @@ def process_single_staff(
         # Mark X-noteheads in the XML if any were detected
         if x_positions:
             if X_MARKING_ENABLED:
-                processed_xml = mark_x_noteheads_in_xml(processed_xml, x_positions, staff_width=staff_width)
+                processed_xml = mark_x_noteheads_in_xml(
+                    processed_xml, x_positions, staff_width=staff_width, measure_spans=measure_spans(cleaned)
+                )
             log.info(f"{tag}: Marked {len(x_positions)} X-noteheads in MusicXML")
         try:
             root = ET.fromstring(processed_xml)
