@@ -15,29 +15,36 @@ import xml.etree.ElementTree as ET
 Span = tuple[float, float]
 
 
+def _duration(el: ET.Element) -> int:
+    try:
+        return int(float((el.findtext("duration") or "0").strip() or 0))
+    except ValueError:
+        return 0
+
+
 def _pitched_positions(measure: ET.Element) -> tuple[list[ET.Element], list[float]]:
-    """Pitched notes of the measure (chord tones skipped) and where each sits in the bar, 0-1.
+    """Pitched notes of the measure and where each sits in the bar (0-1), in time order.
 
     A note owns the stretch of the bar from its onset to its end; its middle
     is a better guess at the head's position than the onset, because the
     first head sits after the barline (and in a system's first bar, after
-    the key and time signature).
+    the key and time signature). Chord tones and grace notes take no x of
+    their own. A second voice (after <backup>) is merged in by time.
     """
-    notes, middles = [], []
+    placed: list[tuple[float, ET.Element]] = []
     t = longest = 0
     for el in measure:
         if el.tag in ("backup", "forward"):
-            dur = int(el.findtext("duration") or 0)
-            t += dur if el.tag == "forward" else -dur
-        elif el.tag == "note" and el.find("chord") is None:
-            dur = int(el.findtext("duration") or 0)
+            t += _duration(el) if el.tag == "forward" else -_duration(el)
+        elif el.tag == "note" and el.find("chord") is None and el.find("grace") is None:
+            dur = _duration(el)
             if el.find("pitch") is not None:
-                notes.append(el)
-                middles.append(t + dur / 2)
+                placed.append((t + dur / 2, el))
             t += dur
         longest = max(longest, t)
     total = longest or 1
-    return notes, [m / total for m in middles]
+    placed.sort(key=lambda p: p[0])  # stable: document order breaks ties
+    return [el for _, el in placed], [m / total for m, _ in placed]
 
 
 def _match_in_order(xs: list[float], ns: list[float]) -> list[int]:

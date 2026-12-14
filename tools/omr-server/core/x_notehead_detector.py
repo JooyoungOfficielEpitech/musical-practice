@@ -99,16 +99,22 @@ def find_x_noteheads(binary: np.ndarray, spacing: int) -> list[XHead]:
 
     candidates = []
     for size in range(max(6, round(spacing * 0.6)), round(spacing * 1.3) + 1):
+        if size > min(no_lines.shape):
+            break  # the crop is smaller than the template
         scores = cv2.matchTemplate(no_lines, make_x_template(size), cv2.TM_CCOEFF_NORMED)
         for y, x in zip(*np.where(scores >= MIN_TEMPLATE_SCORE)):
             cx, cy = int(x) + size // 2, int(y) + size // 2
             if band_top <= cy <= band_bottom and cx >= first_note_x:
                 candidates.append(XHead(cx, cy, size, float(scores[y, x])))
 
+    # Best score first; a candidate is suppressed only by an accepted head, so a
+    # look-alike (or the wrong template size) that fails the shape test can't
+    # hide the real head next to it.
     radius = max(12, round(spacing * NMS_RADIUS_SPACES))
     kept: list[XHead] = []
     for head in sorted(candidates, key=lambda h: -h.score):
         if any(abs(head.cx - k.cx) < radius and abs(head.cy - k.cy) < radius for k in kept):
             continue
-        kept.append(head)
-    return [h for h in kept if _looks_like_x(binary, no_lines, h.cx, h.cy, h.size, spacing)]
+        if _looks_like_x(binary, no_lines, head.cx, head.cy, head.size, spacing):
+            kept.append(head)
+    return kept

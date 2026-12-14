@@ -108,3 +108,31 @@ class TestXHeadShapes:
             _round_head(img, cx, LINE_Y[1], filled=True)
         xs = _found(img)
         assert len(xs) == 3 and max(xs) < 400
+
+
+class TestDetectorEdgeCases:
+    def test_crop_smaller_than_the_template_finds_nothing(self):
+        from core.x_notehead_detector import find_x_noteheads
+
+        thin = np.zeros((8, 200), np.uint8)
+        thin[3] = 255
+        assert find_x_noteheads(thin, 12) == []
+
+    def test_a_rejected_top_candidate_does_not_hide_its_neighbour(self, monkeypatch):
+        """Shape check first, then suppression: the best-scoring window for a head can fail
+        the shape test (wrong template size) while a neighbouring candidate passes."""
+        import core.x_notehead_detector as xd
+        from core.staff_geometry import binarize
+
+        img = _staff()
+        _x_head(img, 300, MIDDLE)
+        real = xd._looks_like_x
+        calls = []
+
+        def first_fails(*args):
+            calls.append(args)
+            return len(calls) > 1 and real(*args)
+
+        monkeypatch.setattr(xd, "_looks_like_x", first_fails)
+        heads = xd.find_x_noteheads(binarize(img), SPACING)
+        assert len(heads) == 1 and abs(heads[0].cx - 300) <= 3

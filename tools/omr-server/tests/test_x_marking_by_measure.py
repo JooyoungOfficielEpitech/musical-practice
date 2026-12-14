@@ -93,3 +93,26 @@ class TestSingleStaffUsesBars:
 
         kinds = ["".join("X" if n.find("unpitched") is not None else "P" for n in m.findall("note")) for m in measures]
         assert kinds == ["PP", "XX"]
+
+
+class TestMeasureContents:
+    def test_decimal_and_blank_durations_do_not_abort_the_staff(self):
+        for odd in ("2.0", " ", "?"):
+            xml = _xml([[("n", 2), ("n", 2)]]).replace("<duration>2</duration>", f"<duration>{odd}</duration>", 1)
+            out = mark_x_noteheads_in_xml(xml, [110], staff_width=500, measure_spans=[(100, 400)])
+            assert _kinds(out) == ["XP"], odd
+
+    def test_second_voice_is_placed_by_time_not_document_order(self):
+        # voice 1: C (2) D (2); voice 2 after <backup>: E (4). x-heads at the middle and late.
+        voice2 = ("<backup><duration>4</duration></backup>"
+                  "<note><pitch><step>E</step><octave>3</octave></pitch><duration>4</duration></note>")
+        xml = _xml([[("n", 2), ("n", 2)]]).replace("</measure>", voice2 + "</measure>")
+        out = mark_x_noteheads_in_xml(xml, [250, 325], staff_width=500, measure_spans=[(100, 400)])
+        assert _kinds(out) == ["PXX"]
+
+    def test_grace_note_does_not_take_an_x(self):
+        grace = ("<note><grace/><pitch><step>B</step><octave>2</octave></pitch></note>")
+        xml = _xml([[("n", 2), ("n", 2)]]).replace("<measure number=\"1\"><attributes><divisions>2</divisions></attributes>",
+                                                     "<measure number=\"1\"><attributes><divisions>2</divisions></attributes>" + grace)
+        out = mark_x_noteheads_in_xml(xml, [110], staff_width=500, measure_spans=[(100, 400)])
+        assert _kinds(out) == ["PXP"]

@@ -11,7 +11,8 @@ MIN_LINES_PRESENT = 4  # a staff column has at least 4 of its 5 lines drawn
 BAR_MERGE_SPACES = 1.0  # double bars and thin+thick final bars are one boundary
 FINAL_BAR_SLACK_SPACES = 2.0  # a last bar this close to the staff end closes it
 CLEF_SPACES = 3.0  # the clef opens every staff; no note starts inside it
-PREFIX_GAP_SPACES = 1.0  # clef, key and time glyphs sit closer together than this
+PREFIX_GAP_SPACES = 1.5  # inside clef+key+time: gaps <= 1.1 spaces; before the first note: >= 2.1 (Hadestown)
+MAX_PREFIX_SPACES = 12.0  # clef 3 + seven accidentals + a time signature
 
 
 def binarize(img: np.ndarray) -> np.ndarray:
@@ -25,6 +26,10 @@ def staff_line_rows(binary: np.ndarray) -> list[int]:
     """Pixel rows that belong to staff lines (ink across most of the width)."""
     row_ink = np.count_nonzero(binary, axis=1)
     return [i for i, v in enumerate(row_ink) if v > binary.shape[1] * 0.5]
+
+
+def _line_count(rows: list[int]) -> int:
+    return sum(1 for i, r in enumerate(rows) if i == 0 or r - rows[i - 1] > 1)
 
 
 def staff_spacing(rows: list[int]) -> int:
@@ -54,17 +59,20 @@ def _barline_columns(binary: np.ndarray, top: int, bottom: int) -> np.ndarray:
     return np.where((binary[top:bottom + 1] > 0).all(axis=0))[0]
 
 
-def _prefix_end(no_lines: np.ndarray, top: int, bottom: int, staff_left: int, spacing: int) -> int:
+def _prefix_end(binary: np.ndarray, no_lines: np.ndarray, top: int, bottom: int, staff_left: int, spacing: int) -> int:
     """Where the clef, key and time signature end: the first empty gap of a
-    space or more after the clef. Glyphs inside the prefix sit closer."""
+    space or more after the clef. Glyphs inside the prefix sit closer. It
+    never runs past the first barline or MAX_PREFIX_SPACES."""
     inked = (no_lines[top:bottom + 1] > 0).any(axis=0)
+    full = (binary[top:bottom + 1] > 0).all(axis=0)  # with the lines: barlines cross them
     end = staff_left + round(CLEF_SPACES * spacing)
+    limit = min(no_lines.shape[1], staff_left + round(MAX_PREFIX_SPACES * spacing))
     gap = 0
-    for x in range(staff_left + spacing, no_lines.shape[1]):  # past the system line
+    for x in range(staff_left + spacing, limit):  # past the system line
         if not inked[x]:
             gap += 1
             continue
-        if gap >= PREFIX_GAP_SPACES * spacing and x > end:
+        if x > end and (full[x] or gap >= PREFIX_GAP_SPACES * spacing):
             return end
         gap = 0
         end = max(end, x + 1)
@@ -80,14 +88,14 @@ def measure_spans(img: np.ndarray) -> list[tuple[float, float]]:
     """
     binary = binarize(img)
     rows = staff_line_rows(binary)
-    if not rows:
+    if _line_count(rows) < 5:
         return []
     top, bottom = min(rows), max(rows)
     spacing = staff_spacing(rows)
     lines = lines_only(binary, spacing)
     left, right = staff_extent(lines, top, bottom)
 
-    first = _prefix_end(cv2.subtract(binary, lines), top, bottom, left, spacing)
+    first = _prefix_end(binary, cv2.subtract(binary, lines), top, bottom, left, spacing)
     bars: list[list[int]] = []
     for x in _barline_columns(binary, top, bottom):
         if x < first:
