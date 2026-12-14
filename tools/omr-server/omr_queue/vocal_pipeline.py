@@ -8,9 +8,12 @@ from core.staff_cropper import crop_all_vocal_staves
 from omr_io.xml_writer import combine_chars_to_xml_string
 from omr_queue.errors import OmrQueueError
 from pipeline.alignment import align_and_flatten
+from pipeline.clef_repair import repair_misread_clefs
 from pipeline.divisions_normalizer import normalize_divisions
 from pipeline.measure_grid import enforce_bar_grid
+from pipeline.part_names import merge_character_systems
 from pipeline.postprocessor import apply_tempo_mark
+from pipeline.score_attributes import unify_score_attributes
 from pipeline.staff_processor import process_single_staff
 
 logger = logging.getLogger(__name__)
@@ -218,6 +221,10 @@ def run_vocal_score_pipeline(
     if not all_known_chars:
         raise OmrQueueError("No characters detected across all pages")
 
+    # "Hades" on the first system and "Had." afterwards are one part.
+    all_char_sys = merge_character_systems(all_char_sys)
+    all_known_chars = {sub for char in all_char_sys for sub in (char, *_expand_compound(char))}
+
     # System-by-system temporal alignment
     char_flat = align_and_flatten(all_char_sys, all_known_chars, all_sys_indices)
 
@@ -225,6 +232,12 @@ def run_vocal_score_pipeline(
     char_flat = {c: m for c, m in char_flat.items() if m}
     if not char_flat:
         raise OmrQueueError("OMR produced no measures — all characters empty after alignment")
+
+    # A C clef on a singer's staff is homr misreading a bass/treble clef.
+    char_flat = repair_misread_clefs(char_flat)
+
+    # One meter timeline for every part; no clef/key/time restated per system.
+    char_flat = unify_score_attributes(char_flat)
 
     # Collapse per-system divisions to one canonical value so consumers that
     # read divisions once per file interpret every measure consistently.

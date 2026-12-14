@@ -1,6 +1,17 @@
 fastapi
 uvicorn[standard]
-homr
+# homr 1.0 ships onnxruntime only through the [cpu]/[cuda] extras; a bare
+# "homr" install has no inference runtime. The pins below match the versions
+# the production worker already runs, so this upgrade changes homr alone.
+homr[cpu]==1.0.0
+onnxruntime==1.24.4
+numpy==2.4.4
+opencv-python-headless==4.13.0.92
+rapidocr==3.7.0
+pillow==12.2.0
+# Lyric OCR (pipeline/vision_ocr.py) uses the macOS Vision framework.
+pyobjc-framework-Vision==12.2.1; sys_platform == "darwin"
+pyobjc-framework-Quartz==12.2.1; sys_platform == "darwin"
 ruff
 httpx
 pytest

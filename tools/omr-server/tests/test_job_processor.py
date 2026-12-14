@@ -237,6 +237,45 @@ class TestSimplePipelineParallelism:
         assert result == "job-123.musicxml"
 
 
+class TestSimplePipelinePageOrder:
+    def test_pages_merge_in_page_order_when_page_one_finishes_last(self, tmp_path):
+        import threading
+
+        page_two_done = threading.Event()
+
+        def measure_with_step(step):
+            m = ET.Element("measure")
+            note = ET.SubElement(m, "note")
+            pitch = ET.SubElement(note, "pitch")
+            ET.SubElement(pitch, "step").text = step
+            ET.SubElement(pitch, "octave").text = "4"
+            ET.SubElement(note, "duration").text = "4"
+            return [m]
+
+        def slow_first_page(path, tmp_dir):
+            if path.endswith("p1.png"):
+                assert page_two_done.wait(timeout=5), "pages did not run concurrently"
+                return measure_with_step("C")
+            page_two_done.set()
+            return measure_with_step("D")
+
+        client = _make_mock_client()
+        job = {**SAMPLE_JOB, "page_ranges": [[1, 1], [2, 2]], "score_type": "piano_vocal"}
+        with (
+            patch("omr_queue.job_processor.pdf_to_png", return_value=[
+                [str(tmp_path / "p1.png")],
+                [str(tmp_path / "p2.png")],
+            ]),
+            patch("omr_queue.job_processor._process_simple_page", side_effect=slow_first_page),
+            patch("os.cpu_count", return_value=4),
+        ):
+            from omr_queue.job_processor import process_job
+            process_job(job, client)
+
+        root = ET.fromstring(_uploaded_musicxml(client).split("?>", 1)[-1])
+        assert [s.text for s in root.iter("step")] == ["C", "D"]
+
+
 class TestOmrRunnerWorkerCap:
     def test_phase2_workers_scale_with_cpu(self):
         """Phase-2 ThreadPoolExecutor max_workers uses cpu_count // 2."""

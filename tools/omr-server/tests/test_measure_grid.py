@@ -388,3 +388,101 @@ def test_visual_equals_audio_on_captured_files(fname):
                 # the single bar-boundary note may be clamped shorter; all others exact
                 assert got == expect or got < expect, (
                     f"{fname} {name} m{m.get('number')}: {t} visual={float(expect)} audio={float(got)}")
+
+
+class TestWholeBarRest:
+    """A lone whole rest means "rest for the whole bar" in any meter.
+
+    align_and_flatten pads absent parts with whole rests, and homr writes a
+    whole rest under a guessed 4/4. In a 3/4 song those must fill exactly one
+    bar without being reported as a trimmed (misread) measure.
+    """
+
+    def test_lone_whole_rest_fills_three_four_bar_without_warning(self, caplog):
+        part = {"P": [_measure(1, [_note(8, is_rest=True, ntype="whole")], divisions=2, time=(3, 4))]}
+        with caplog.at_level("WARNING"):
+            out = enforce_bar_grid(part)
+        measure = out["P"][0]
+        assert _part_beats(out["P"]) == [3.0]
+        assert measure.find("note/rest").get("measure") == "yes"
+        assert "beyond tolerance" not in caplog.text
+
+    def test_lone_untyped_measure_rest_fills_bar(self):
+        rest = _note(4, is_rest=True)
+        rest.find("rest").set("measure", "yes")
+        out = enforce_bar_grid({"P": [_measure(1, [rest], divisions=1, time=(6, 8))]})
+        assert _part_beats(out["P"]) == [3.0]
+
+    def test_rest_without_duration_gets_it_before_voice(self):
+        rest = ET.Element("note")
+        ET.SubElement(rest, "rest")
+        ET.SubElement(rest, "voice").text = "1"
+        out = enforce_bar_grid({"P": [_measure(1, [rest], divisions=1, time=(3, 4))]})
+        tags = [c.tag for c in out["P"][0].find("note")]
+        assert tags.index("duration") < tags.index("voice")
+
+    def test_lone_half_rest_in_three_four_is_still_padded_and_flagged(self, caplog):
+        part = {"P": [_measure(1, [_note(4, is_rest=True, ntype="half")], divisions=2, time=(3, 4))]}
+        with caplog.at_level("WARNING"):
+            out = enforce_bar_grid(part)
+        assert _part_beats(out["P"]) == [3.0]
+        assert "padded beyond tolerance" in caplog.text
+
+
+class TestWholeBarTupletRestore:
+    """homr has no 4:3 tuplet: a bracketed "4" over four quarters in 3/4 comes back
+    as four plain quarters, one beat too many. Trimming would drop the last sung
+    note; the notes are really four in the time of three."""
+
+    def _quadruplet_bar(self):
+        notes = [_note(1, is_rest=True, ntype="quarter")] + [
+            _note(1, step="B", octave=1, ntype="quarter") for _ in range(3)
+        ]
+        return _measure(1, notes, divisions=1, time=(3, 4))
+
+    def test_four_quarters_in_three_four_become_a_quadruplet(self, caplog):
+        with caplog.at_level("WARNING"):
+            out = enforce_bar_grid({"P": [self._quadruplet_bar()]})
+        measure = out["P"][0]
+        notes = measure.findall("note")
+        assert len(notes) == 4
+        for note in notes:
+            tm = note.find("time-modification")
+            assert (tm.findtext("actual-notes"), tm.findtext("normal-notes")) == ("4", "3")
+        assert _part_beats(out["P"]) == [3.0]
+        assert "beyond tolerance" not in caplog.text
+
+    def test_quadruplet_is_bracketed_for_display(self):
+        out = enforce_bar_grid({"P": [self._quadruplet_bar()]})
+        notes = out["P"][0].findall("note")
+        assert notes[0].find("notations/tuplet").get("type") == "start"
+        assert notes[-1].find("notations/tuplet").get("type") == "stop"
+        # time-modification sits after <type>, before <notations> (MusicXML order)
+        tags = [c.tag for c in notes[0]]
+        assert tags.index("type") < tags.index("time-modification") < tags.index("notations")
+
+    def test_bracket_goes_before_lyrics(self):
+        bar = self._quadruplet_bar()
+        for note in bar.findall("note")[1:]:
+            ET.SubElement(ET.SubElement(note, "lyric"), "text").text = "la"
+        out = enforce_bar_grid({"P": [bar]})
+        tags = [c.tag for c in out["P"][0].findall("note")[-1]]
+        assert tags.index("notations") < tags.index("lyric")
+
+    def test_chord_tones_join_the_tuplet(self):
+        bar = self._quadruplet_bar()
+        bar.insert(list(bar).index(bar.findall("note")[2]) + 1,
+                   _note(1, step="D", octave=2, is_chord=True, ntype="quarter"))
+        out = enforce_bar_grid({"P": [bar]})
+        notes = out["P"][0].findall("note")
+        chord = next(n for n in notes if n.find("chord") is not None)
+        assert chord.find("time-modification") is not None
+        assert chord.findtext("duration") == notes[2].findtext("duration")
+
+    def test_mixed_values_overfull_bar_is_still_trimmed(self, caplog):
+        notes = [_note(2, ntype="half"), _note(1, ntype="quarter"), _note(1, ntype="quarter")]
+        with caplog.at_level("WARNING"):
+            out = enforce_bar_grid({"P": [_measure(1, notes, divisions=1, time=(3, 4))]})
+        assert _part_beats(out["P"]) == [3.0]
+        assert out["P"][0].find(".//time-modification") is None
+        assert "trimmed beyond tolerance" in caplog.text
