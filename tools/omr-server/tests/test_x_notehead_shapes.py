@@ -136,3 +136,38 @@ class TestDetectorEdgeCases:
         monkeypatch.setattr(xd, "_looks_like_x", first_fails)
         heads = xd.find_x_noteheads(binarize(img), SPACING)
         assert len(heads) == 1 and abs(heads[0].cx - 300) <= 3
+
+
+class TestPartsOfLargerGlyphs:
+    """300 DPI, real Hadestown crops. A small x-shaped window inside a bigger glyph
+    passed the shape test; its strokes run on past the window's corners."""
+
+    FIXTURES = __import__("os").path.join(__import__("os").path.dirname(__file__), "fixtures", "xhead_fp")
+
+    def _heads(self, name):
+        import os
+
+        from core.staff_geometry import binarize, staff_line_rows, staff_spacing
+        from core.x_notehead_detector import find_x_noteheads
+
+        img = cv2.imread(os.path.join(self.FIXTURES, name), cv2.IMREAD_GRAYSCALE)
+        binary = binarize(img)
+        return find_x_noteheads(binary, staff_spacing(staff_line_rows(binary)))
+
+    def test_courtesy_time_signature_is_not_two_x_heads(self):
+        # Why We Build The Wall p176: the 4/4 at the end of a system
+        assert self._heads("courtesy_time_signature_p176_300dpi.png") == []
+
+    def test_two_flags_on_a_sixteenth_are_not_an_x_head(self):
+        # p173: the sung sixteenth in bar 27 came out spoken
+        assert self._heads("sixteenth_flags_p173_300dpi.png") == []
+
+    def test_spoken_heads_still_found(self):
+        xs = sorted(h.cx for h in self._heads("spoken_p287_300dpi.png"))
+        assert len(xs) == 4 and all(abs(a - b) <= 3 for a, b in zip(xs, (462, 584, 806, 928)))
+
+    def test_head_whose_stem_side_runs_on_is_kept(self):
+        # Hades p211 "You're not from around here": at 300 DPI two heads have one
+        # arm running into the stem or a neighbouring mark; one arm is allowed.
+        xs = sorted(h.cx for h in self._heads("spoken_stem_side_p211_300dpi.png"))
+        assert len(xs) == 16 and any(abs(x - 658) <= 3 for x in xs) and any(abs(x - 1733) <= 3 for x in xs)

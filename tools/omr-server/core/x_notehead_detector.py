@@ -32,6 +32,12 @@ NMS_RADIUS_SPACES = 1.5  # one head per 1.5 spaces; eighths sit about 3 apart
 # Strokes thicken with render DPI: ~2 px at 200 DPI (spacing 12), ~4 px at
 # 300 DPI (spacing 17). A diagonal "counts" within spacing/9 px of the line.
 STROKE_TOLERANCE_DIVISOR = 9
+# A head's strokes stop at its corners; the stem leaves from one side. When two
+# or more diagonals run on past the corners, the window sits inside a bigger
+# glyph: a 4 of a time signature, a sixteenth's flags (300 DPI, Hadestown).
+ARM_SAMPLES = np.linspace(0.65, 1.0, 8)  # points past each corner, as a fraction of size from the centre
+MIN_ARM_INK = 0.5
+MAX_CONTINUED_ARMS = 1
 
 
 class XHead(NamedTuple):
@@ -64,6 +70,22 @@ def _off_diagonal_ink(ink: np.ndarray, tol: int) -> float:
     i, j = np.indices(ink.shape)
     near = (np.abs(i - j) <= tol) | (np.abs(i + j - (size - 1)) <= tol)
     return float(ink[~near].mean()) if (~near).any() else 1.0
+
+
+def _continued_arms(no_lines: np.ndarray, cx: int, cy: int, size: int) -> int:
+    """How many of the four diagonals keep going past the head's corners."""
+    h, w = no_lines.shape
+    count = 0
+    for sx, sy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+        hits = total = 0
+        for t in ARM_SAMPLES:
+            x, y = round(cx + sx * t * size), round(cy + sy * t * size)
+            if 0 <= x < w and 0 <= y < h:
+                total += 1
+                hits += bool(no_lines[max(0, y - 1):y + 2, max(0, x - 1):x + 2].any())
+        if total and hits / total >= MIN_ARM_INK:
+            count += 1
+    return count
 
 
 def _looks_like_x(binary: np.ndarray, no_lines: np.ndarray, cx: int, cy: int, size: int, spacing: int) -> bool:
@@ -115,6 +137,7 @@ def find_x_noteheads(binary: np.ndarray, spacing: int) -> list[XHead]:
     for head in sorted(candidates, key=lambda h: -h.score):
         if any(abs(head.cx - k.cx) < radius and abs(head.cy - k.cy) < radius for k in kept):
             continue
-        if _looks_like_x(binary, no_lines, head.cx, head.cy, head.size, spacing):
+        if (_looks_like_x(binary, no_lines, head.cx, head.cy, head.size, spacing)
+                and _continued_arms(no_lines, head.cx, head.cy, head.size) <= MAX_CONTINUED_ARMS):
             kept.append(head)
     return kept
