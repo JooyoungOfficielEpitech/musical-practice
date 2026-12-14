@@ -28,7 +28,7 @@ def staff_line_rows(binary: np.ndarray) -> list[int]:
     return [i for i, v in enumerate(row_ink) if v > binary.shape[1] * 0.5]
 
 
-def _line_count(rows: list[int]) -> int:
+def line_count(rows: list[int]) -> int:
     return sum(1 for i, r in enumerate(rows) if i == 0 or r - rows[i - 1] > 1)
 
 
@@ -88,7 +88,7 @@ def measure_spans(img: np.ndarray) -> list[tuple[float, float]]:
     """
     binary = binarize(img)
     rows = staff_line_rows(binary)
-    if _line_count(rows) < 5:
+    if line_count(rows) < 5:
         return []
     top, bottom = min(rows), max(rows)
     spacing = staff_spacing(rows)

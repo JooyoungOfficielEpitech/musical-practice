@@ -9,10 +9,12 @@ from typing import Optional
 import cv2
 import numpy as np
 
+from core.clef_eight import octave_eight_below_clef
 from core.crop_cleaner import strip_outside_staff
 from core.staff_geometry import measure_spans
 from core.voice_separator import separate_voices_image
 from pipeline.chord_voicer import take_voice
+from pipeline.clef_octave import apply_octave_clef
 from pipeline.postprocessor import postprocess as postprocess_musicxml, mark_x_noteheads_in_xml, X_MARKING_ENABLED
 from pipeline.voice_splitter import split_voices
 from pipeline.omr_runner import run_chord_strategy, run_homr
@@ -137,6 +139,8 @@ def process_single_staff(
         if raw_xml is None:
             return {character: []}
         processed_xml = postprocess_musicxml(raw_xml)
+        # homr misses (or invents) the 8 under a treble clef; the image decides.
+        processed_xml = apply_octave_clef(processed_xml, octave_eight_below_clef(cleaned))
         # Mark X-noteheads in the XML if any were detected
         if x_positions:
             if X_MARKING_ENABLED:
